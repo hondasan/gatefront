@@ -142,6 +142,7 @@ export class DodgeSystem {
       damageReduceRatio: number;
       isSolo: boolean;
       maxHp: number;
+      tier?: number;
     }
   ): DodgeUpdateResult {
     if (this.overdriveTimer > 0) {
@@ -209,6 +210,7 @@ export class DodgeSystem {
           damageReduceRatio: options.damageReduceRatio,
           isSolo: options.isSolo,
           maxHp: options.maxHp,
+          tier: options.tier,
         });
         remainingArmor = Math.max(0, remainingArmor - hitOutcome.armorConsumed);
         result.armorBroken += hitOutcome.armorConsumed;
@@ -230,12 +232,16 @@ export class DodgeSystem {
     damageReduceRatio: number;
     isSolo: boolean;
     maxHp: number;
+    tier?: number;
   }): { hpDamage: number; armorConsumed: number } {
     this.dodgeStreak = 0;
 
-    // 連続被弾ペナルティ（3.5秒以内の連続被弾で段階増）
-    const penaltyMul = 1 + Math.min(4, this.recentHitStacks) * 0.22;
-    this.recentHitStacks = Math.min(4, this.recentHitStacks + 1);
+    // 連続被弾ペナルティ（3.5秒以内の連続被弾で段階増、序盤 Tier1〜2 は大幅緩和）
+    const isEarlyTier = params.tier !== undefined && params.tier <= 2;
+    const maxStacks = isEarlyTier ? 2 : 4;
+    const perStack = isEarlyTier ? 0.1 : 0.22;
+    const penaltyMul = 1 + Math.min(maxStacks, this.recentHitStacks) * perStack;
+    this.recentHitStacks = Math.min(maxStacks, this.recentHitStacks + 1);
     this.recentHitTimer = 3.5;
 
     if (params.isUltimate) {

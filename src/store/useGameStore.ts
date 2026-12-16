@@ -72,6 +72,7 @@ export function createInitialHudState(): HudState {
     statToasts: [],
     laneWarningText: null,
     activeEncounterText: null,
+    screenFlash: null,
     runSummary: null,
   };
 }

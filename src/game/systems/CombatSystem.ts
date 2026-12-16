@@ -1,6 +1,7 @@
 import { EQUIPMENT_MAP } from '../data/equipment';
 import type {
   BulletSnapshotItem,
+  FloatingTextEvent,
   HitCrossEvent,
   LaneSide,
   ParticleBurstEvent,
@@ -39,6 +40,7 @@ export interface ActiveBullet {
   boomerangReturned?: boolean;
   helixAmp?: number;
   helixPhase?: number;
+  isCrit?: boolean;
   flightTime: number;
 }
 
@@ -47,21 +49,25 @@ export interface CombatUpdateOutcome {
   hits: number;
   kills: Array<{ side: LaneSide; isElite: boolean; score: number; support: number }>;
   gatesInverted: number;
+  gateStepUps: number;
   bossPartsBroken: string[];
   particleBursts: ParticleBurstEvent[];
   shockwaves: ShockwaveEvent[];
   hitCrosses: HitCrossEvent[];
+  floatingTexts: FloatingTextEvent[];
   healFromMedic: number;
   armorFromRegen: number;
 }
 
 export class CombatSystem {
-  readonly maxBullets = 300;
+  readonly maxBullets = 420;
   readonly maxSoldiers = 24;
 
   bullets: ActiveBullet[] = [];
   soldiersCount = 0;
   private fireCooldown = 0;
+  private soldierStaggerTimer = 0;
+  private soldierFireCursor = 0;
   private subCooldowns = new Map<string, number>();
   private summonCooldowns = new Map<string, number>();
 
@@ -78,6 +84,8 @@ export class CombatSystem {
     this.bullets = [];
     this.soldiersCount = Math.max(0, Math.min(this.maxSoldiers, soldiersCount));
     this.fireCooldown = 0;
+    this.soldierStaggerTimer = 0;
+    this.soldierFireCursor = 0;
     this.subCooldowns.clear();
     this.summonCooldowns.clear();
     this.combo = 0;
@@ -251,10 +259,12 @@ export class CombatSystem {
       hits: 0,
       kills: [],
       gatesInverted: 0,
+      gateStepUps: 0,
       bossPartsBroken: [],
       particleBursts: [],
       shockwaves: [],
       hitCrosses: [],
+      floatingTexts: [],
       healFromMedic: 0,
       armorFromRegen: 0,
     };
@@ -287,8 +297,8 @@ export class CombatSystem {
       }
     }
 
-    // 主武器＋部隊斉射（前方±45°オートエイム）
-    const aimTarget = this.findAutoAimTarget(
+    // 主武器（基本真っ直ぐ前方・正面幅 ±0.6 以内のみ最大 ±5° の極小マイクロ補正）
+    const baseAimRad = this.findMicroAimYaw(
       playerX,
       -0.7,
       stats.rangeValue + 20,
@@ -296,16 +306,13 @@ export class CombatSystem {
       gateSystem,
       bossSystem
     );
-    const baseAimRad = aimTarget
-      ? Math.max(
-          -Math.PI / 4,
-          Math.min(Math.PI / 4, Math.atan2(aimTarget.x - playerX, Math.max(1.0, -0.7 - aimTarget.z)))
-        )
-      : 0;
     this.lastAimYaw = baseAimRad;
 
     this.fireCooldown -= dt;
     const shotsPerSec = 5.3 * (stats.fireRatePct / 100);
+    const baseUnitDamage = 14.5 * (stats.damagePct / 100);
+    const bulletTypes = upgrades.state.bulletTypeIds;
+
     if (this.fireCooldown <= 0) {
       this.fireCooldown = 1 / Math.max(1.2, shotsPerSec);
       const primaries = upgrades.state.primaryWeaponIds;
@@ -313,10 +320,8 @@ export class CombatSystem {
       this.fusionIndex++;
       const activeDef = EQUIPMENT_MAP[activePrimaryId];
 
-      const baseUnitDamage = 14.5 * (stats.damagePct / 100);
       const isCrit = rng.next() < stats.critChance;
       const critMul = isCrit ? 1.8 : 1.0;
-      const bulletTypes = upgrades.state.bulletTypeIds;
 
       const count = stats.bulletsPerShot;
       const spreadDeg = activeDef?.combatParams.spreadDeg ?? 4;
@@ -374,54 +379,74 @@ export class CombatSystem {
           boomerangReturned: false,
           helixAmp: activeDef?.combatParams.helixAmp,
           helixPhase: i % 2 === 0 ? 0 : Math.PI,
-          flightTime: 0,
-        });
-      }
-
-      // 随伴兵士の射撃（最大24名、ターゲット方向へ自動追従）
-      const soldierVolleys =
-        this.soldiersCount === 0
-          ? 0
-          : Math.min(10, Math.max(1, Math.ceil(this.soldiersCount * 0.45)));
-      const soldierRankBonus = 1 + this.getSoldierRank().rank * 0.25;
-      for (let s = 0; s < soldierVolleys; s++) {
-        const sx = playerX + ((s % 4) - 1.5) * 0.48;
-        const sz = 0.75 + Math.floor(s / 4) * 0.62;
-        const solAimRad = aimTarget
-          ? Math.max(
-              -Math.PI / 4,
-              Math.min(
-                Math.PI / 4,
-                Math.atan2(aimTarget.x - sx, Math.max(1.0, sz - 0.5 - aimTarget.z))
-              )
-            )
-          : baseAimRad;
-        this.pushBullet({
-          x: sx,
-          y: 0.65,
-          z: sz - 0.5,
-          vx: Math.sin(solAimRad) * 50,
-          vz: -Math.cos(solAimRad) * 50,
-          damage: baseUnitDamage * 0.36 * soldierRankBonus,
-          remainingRange: stats.rangeValue + 22,
-          maxRange: stats.rangeValue + 22,
-          pierceLeft: 0,
-          color: '#fef08a',
-          scale: 0.75,
-          hitWidthMul: 1.0,
-          dotDps: 0,
-          isBeam: false,
-          aoeRadius: 0,
-          chainCount: 0,
-          homing: 0,
-          hasMolten: false,
-          hasFrost: false,
-          hasSplit: false,
-          isSplitChild: false,
+          isCrit,
           flightTime: 0,
         });
       }
       outcome.shotsFired++;
+    }
+
+    // 随伴兵士のスタガー連射弾幕（最大18名・位相ズレ連続射撃・弾種効果反映）
+    if (this.soldiersCount > 0) {
+      const activeShooters = Math.min(18, this.soldiersCount);
+      const volleyCycle = 1 / Math.max(1.2, shotsPerSec);
+      const staggerInterval = Math.max(0.022, volleyCycle / activeShooters);
+      const soldierRankBonus = 1 + this.getSoldierRank().rank * 0.25;
+      const soldierColor = bulletTypes.includes('bullet_overload')
+        ? '#fb7185'
+        : bulletTypes.includes('bullet_molten')
+          ? '#fb923c'
+          : bulletTypes.includes('bullet_frost')
+            ? '#67e8f9'
+            : bulletTypes.includes('bullet_chain')
+              ? '#c084fc'
+              : bulletTypes.includes('bullet_phase')
+                ? '#38bdf8'
+                : bulletTypes.includes('bullet_split')
+                  ? '#4ade80'
+                  : '#fef08a';
+
+      this.soldierStaggerTimer = Math.max(
+        -staggerInterval * 3,
+        this.soldierStaggerTimer - dt
+      );
+      let firedThisFrame = 0;
+      while (this.soldierStaggerTimer <= 0 && firedThisFrame < 4) {
+        this.soldierStaggerTimer += staggerInterval;
+        firedThisFrame++;
+        const idx = this.soldierFireCursor++ % activeShooters;
+        const row = Math.floor(idx / 5);
+        const col = idx % 5;
+        const stagger = row % 2 === 1 ? 0.23 : 0;
+        const sx = Math.max(-4.5, Math.min(4.5, playerX + (col - 2) * 0.46 + stagger));
+        const sz = 0.85 + row * 0.58;
+        const jitter = (rng.next() - 0.5) * 0.04;
+        this.pushBullet({
+          x: sx,
+          y: 0.65,
+          z: sz - 0.5,
+          vx: Math.sin(jitter) * 52,
+          vz: -Math.cos(jitter) * 52,
+          damage: baseUnitDamage * 0.48 * soldierRankBonus,
+          remainingRange: stats.rangeValue + 22,
+          maxRange: stats.rangeValue + 22,
+          pierceLeft: bulletTypes.includes('bullet_phase') ? 1 : 0,
+          color: soldierColor,
+          scale: 0.78,
+          hitWidthMul: 1.0,
+          dotDps: bulletTypes.includes('bullet_molten') ? 16 : 0,
+          isBeam: false,
+          aoeRadius: 0,
+          chainCount: bulletTypes.includes('bullet_chain') ? 1 : 0,
+          homing: 0,
+          hasMolten: bulletTypes.includes('bullet_molten'),
+          hasFrost: bulletTypes.includes('bullet_frost'),
+          hasSplit: false,
+          isSplitChild: false,
+          flightTime: 0,
+        });
+        outcome.shotsFired++;
+      }
     }
 
     // 副武器＆召喚物の並行攻撃
@@ -479,7 +504,8 @@ export class CombatSystem {
 
       let consumed = false;
 
-      // 1) 赤ゲート＆カウントアップゲートへのヒット判定
+      // 手前（Zが大きい側）から順にゲート・ボス・敵の当たり判定を解決
+      let hitGate: (typeof gateSystem.gates)[number] | null = null;
       for (const gate of gateSystem.gates) {
         const canShootGate =
           gate.isNegative ||
@@ -489,60 +515,122 @@ export class CombatSystem {
           Math.abs(b.z - gate.z) <= 1.15 &&
           Math.abs(b.x - gate.x) <= gate.width * 0.48
         ) {
-          const inverted = gateSystem.applyBulletHitToGate(gate, b.damage, gateInvertSpeedMul);
-          outcome.hits++;
-          outcome.particleBursts.push({
-            x: b.x,
-            y: 1.4,
-            z: gate.z,
-            color: inverted || !gate.isNegative ? '#38bdf8' : '#f87171',
-            count: inverted ? 16 : 3,
-            speed: inverted ? 8 : 4,
-          });
-          if (inverted) {
-            outcome.gatesInverted++;
-            outcome.shockwaves.push({
-              x: gate.x,
-              z: gate.z,
-              color: '#38bdf8',
-              maxRadius: 3.0,
-            });
-          }
-          consumed = true;
-          break;
-        }
-      }
-      if (consumed) continue;
-
-      // 2) ボスへのヒット判定
-      if (bossSystem.activeBoss) {
-        const boss = bossSystem.activeBoss;
-        if (Math.abs(b.z - boss.z) <= 2.4 && Math.abs(b.x - boss.x) <= 4.0) {
-          const res = bossSystem.applyDamage(b.x, b.damage, b.aoeRadius > 0);
-          if (res.hit) {
-            outcome.hits++;
-            if (res.partBroken) outcome.bossPartsBroken.push(res.partBroken);
-            outcome.particleBursts.push({
-              x: b.x,
-              y: 1.5,
-              z: boss.z + 1.2,
-              color: res.partBroken ? '#facc15' : '#fb923c',
-              count: res.partBroken ? 18 : 4,
-              speed: res.partBroken ? 9 : 4,
-            });
-            consumed = true;
+          if (!hitGate || gate.z > hitGate.z) {
+            hitGate = gate;
           }
         }
       }
-      if (consumed) continue;
 
-      // 3) 一般敵へのヒット判定
+      const activeBoss = bossSystem.activeBoss;
+      const bossInRange =
+        activeBoss &&
+        Math.abs(b.z - activeBoss.z) <= 2.4 &&
+        Math.abs(b.x - activeBoss.x) <= 4.0
+          ? activeBoss
+          : null;
+
+      let hitEnemies: ActiveEnemy[] | null = null;
       for (const enemy of encounterSystem.enemies) {
         if (b.hitIds.has(enemy.id)) continue;
         if (
           Math.abs(b.z - enemy.z) <= 1.15 * enemy.scale &&
           Math.abs(b.x - enemy.x) <= 0.85 * enemy.scale * b.hitWidthMul
         ) {
+          if (!hitEnemies) hitEnemies = [];
+          hitEnemies.push(enemy);
+        }
+      }
+
+      if (hitGate || bossInRange || hitEnemies) {
+        type HitCandidate =
+          | { kind: 'gate'; z: number; gate: NonNullable<typeof hitGate> }
+          | { kind: 'boss'; z: number; boss: NonNullable<typeof bossInRange> }
+          | { kind: 'enemy'; z: number; enemy: ActiveEnemy };
+
+        const candidates: HitCandidate[] = [];
+        if (hitGate) candidates.push({ kind: 'gate', z: hitGate.z, gate: hitGate });
+        if (bossInRange) candidates.push({ kind: 'boss', z: bossInRange.z, boss: bossInRange });
+        if (hitEnemies) {
+          for (const enemy of hitEnemies) {
+            candidates.push({ kind: 'enemy', z: enemy.z, enemy });
+          }
+        }
+        candidates.sort((a, c) => c.z - a.z);
+
+        for (const cand of candidates) {
+          if (cand.kind === 'gate') {
+            const gate = cand.gate;
+            const hitRes = gateSystem.applyBulletHitToGateDetailed(
+              gate,
+              b.damage,
+              gateInvertSpeedMul
+            );
+            outcome.hits++;
+            outcome.particleBursts.push({
+              x: b.x,
+              y: 1.4,
+              z: gate.z,
+              color: hitRes.inverted || !gate.isNegative ? '#38bdf8' : '#f87171',
+              count: hitRes.inverted ? 18 : 3,
+              speed: hitRes.inverted ? 8.5 : 4,
+            });
+            if (hitRes.stepped && !hitRes.inverted) {
+              outcome.gateStepUps++;
+            }
+            if (hitRes.stepLabel && outcome.floatingTexts.length < 8) {
+              outcome.floatingTexts.push({
+                x: gate.x,
+                y: 2.75,
+                z: gate.z,
+                text: hitRes.stepLabel,
+                color: hitRes.inverted ? '#38bdf8' : '#fde047',
+                scale: hitRes.inverted ? 1.35 : 1.08,
+              });
+            }
+            if (hitRes.inverted) {
+              outcome.gatesInverted++;
+              outcome.shockwaves.push({
+                x: gate.x,
+                z: gate.z,
+                color: '#38bdf8',
+                maxRadius: 3.2,
+              });
+            }
+            consumed = true;
+            break;
+          }
+
+          if (cand.kind === 'boss') {
+            const boss = cand.boss;
+            const res = bossSystem.applyDamage(b.x, b.damage, b.aoeRadius > 0);
+            if (res.hit) {
+              outcome.hits++;
+              if (res.partBroken) outcome.bossPartsBroken.push(res.partBroken);
+              if (b.isCrit && outcome.floatingTexts.length < 6) {
+                outcome.floatingTexts.push({
+                  x: b.x,
+                  y: 2.1,
+                  z: boss.z + 1.1,
+                  text: `${Math.round(b.damage)}!`,
+                  color: '#fb7185',
+                  scale: 1.2,
+                });
+              }
+              outcome.particleBursts.push({
+                x: b.x,
+                y: 1.5,
+                z: boss.z + 1.2,
+                color: res.partBroken ? '#facc15' : '#fb923c',
+                count: res.partBroken ? 18 : 4,
+                speed: res.partBroken ? 9 : 4,
+              });
+              consumed = true;
+              break;
+            }
+            continue;
+          }
+
+          const enemy = cand.enemy;
           b.hitIds.add(enemy.id);
           outcome.hits++;
           this.applyHitToEnemy(enemy, b, encounterSystem, outcome);
@@ -569,12 +657,23 @@ export class CombatSystem {
         this.combo += 1;
         this.comboTimer = this.comboMaxDuration;
         encounterSystem.waveKills += 1;
+        const killScore = Math.round(enemy.scoreValue * this.getComboMultiplier());
         outcome.kills.push({
           side,
           isElite: enemy.isElite,
-          score: Math.round(enemy.scoreValue * this.getComboMultiplier()),
+          score: killScore,
           support: enemy.supportValue,
         });
+        if (enemy.isElite && outcome.floatingTexts.length < 8) {
+          outcome.floatingTexts.push({
+            x: enemy.x,
+            y: 1.85,
+            z: enemy.z,
+            text: `ELITE +${killScore}`,
+            color: '#facc15',
+            scale: 1.25,
+          });
+        }
         outcome.particleBursts.push({
           x: enemy.x,
           y: 0.9,
@@ -606,8 +705,28 @@ export class CombatSystem {
     outcome: CombatUpdateOutcome
   ): void {
     const shieldMul = enemy.shielded ? 0.35 : 1.0;
-    enemy.hp -= b.damage * shieldMul;
+    const dealt = b.damage * shieldMul;
+    enemy.hp -= dealt;
     enemy.hitFlash = 1.0;
+    enemy.hitBounce = 1.0;
+
+    if (enemy.kind !== 'barricade') {
+      const kb =
+        (b.isBeam ? 0.14 : 0.19) *
+        (enemy.isElite || enemy.kind === 'miniboss' || enemy.kind === 'shadow' ? 0.5 : 1.0);
+      enemy.z = Math.max(-68, enemy.z - kb);
+    }
+
+    if (b.isCrit && outcome.floatingTexts.length < 6) {
+      outcome.floatingTexts.push({
+        x: enemy.x + (Math.abs(b.x - enemy.x) < 0.1 ? 0 : (b.x - enemy.x) * 0.4),
+        y: enemy.y + 1.5 * enemy.scale,
+        z: enemy.z,
+        text: `${Math.round(dealt)}!`,
+        color: '#fb7185',
+        scale: 1.15,
+      });
+    }
 
     if (b.hasMolten || b.dotDps > 0) {
       enemy.burnTimer = 3.0;
@@ -819,69 +938,58 @@ export class CombatSystem {
     return { kills, bursts };
   }
 
-  private findAutoAimTarget(
+  private findMicroAimYaw(
     originX: number,
     originZ: number,
     maxRange: number,
     encounterSystem: EncounterSystem,
     gateSystem: GateSystem,
     bossSystem: BossSystem
-  ): { x: number; z: number } | null {
-    // 1) 正面レーンの射撃可能な赤ゲート／カウントアップゲートを優先照準
-    let bestGate: { x: number; z: number } | null = null;
-    let bestGateZ = -Infinity;
+  ): number {
+    // 基本真っ直ぐ前方。正面幅 ±0.6 以内にある最も手前の対象のみ最大 ±5° で微補正
+    let bestTarget: { x: number; z: number } | null = null;
+    let bestZ = -Infinity;
+
     for (const g of gateSystem.gates) {
       if (g.passed) continue;
       const canShoot = g.isNegative || (g.countUpMode && g.value < g.maxInvertedValue);
       if (!canShoot) continue;
-      if (g.z <= -1.0 && g.z >= -maxRange && Math.abs(g.x - originX) <= 2.25) {
-        if (g.z > bestGateZ) {
-          bestGateZ = g.z;
-          bestGate = { x: g.x, z: g.z };
-        }
+      if (g.z <= -0.8 && g.z >= -maxRange && Math.abs(g.x - originX) <= 0.6 && g.z > bestZ) {
+        bestZ = g.z;
+        bestTarget = { x: g.x, z: g.z };
       }
     }
-    if (bestGate) return bestGate;
 
-    // 2) ボス戦時は生存コアまたは弱点／本体を自動ロックオン
+    for (const e of encounterSystem.enemies) {
+      if (e.z <= -0.8 && e.z >= -maxRange && Math.abs(e.x - originX) <= 0.6 && e.z > bestZ) {
+        bestZ = e.z;
+        bestTarget = { x: e.x, z: e.z };
+      }
+    }
+
     if (bossSystem.activeBoss) {
       const boss = bossSystem.activeBoss;
-      if (boss.weakPoint && Math.abs(boss.weakPoint.x - originX) <= 1.85) {
-        return { x: boss.weakPoint.x, z: boss.weakPoint.z };
-      }
-      const aliveParts = boss.parts.filter((p) => !p.destroyed);
-      if (aliveParts.length > 0) {
-        let bestPartX = boss.x + aliveParts[0].offsetX;
-        let bestDist = Math.abs(bestPartX - originX);
-        for (let i = 1; i < aliveParts.length; i++) {
-          const px = boss.x + aliveParts[i].offsetX;
-          const d = Math.abs(px - originX);
-          if (d < bestDist) {
-            bestDist = d;
-            bestPartX = px;
+      if (boss.z <= -0.8 && boss.z >= -maxRange && boss.z > bestZ) {
+        const candidates: number[] = [];
+        if (boss.weakPoint) candidates.push(boss.weakPoint.x);
+        for (const p of boss.parts) {
+          if (!p.destroyed) candidates.push(boss.x + p.offsetX);
+        }
+        candidates.push(boss.x);
+        for (const tx of candidates) {
+          if (Math.abs(tx - originX) <= 0.6) {
+            bestZ = boss.z;
+            bestTarget = { x: tx, z: boss.z };
+            break;
           }
         }
-        return { x: bestPartX, z: boss.z };
       }
-      return { x: boss.x, z: boss.z };
     }
 
-    // 3) 前方 ±45° 扇状範囲から最寄りの敵を自動追尾
-    let bestEnemy: { x: number; z: number } | null = null;
-    let bestDistSq = Infinity;
-    for (const e of encounterSystem.enemies) {
-      if (e.z > -0.5 || e.z < -maxRange) continue;
-      const dx = e.x - originX;
-      const fwdDist = originZ - e.z;
-      if (fwdDist <= 0.2) continue;
-      if (Math.abs(dx) > fwdDist * 1.02) continue; // ±45°以内
-      const dSq = dx * dx + fwdDist * fwdDist;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestEnemy = { x: e.x, z: e.z };
-      }
-    }
-    return bestEnemy;
+    if (!bestTarget) return 0;
+    const rawRad = Math.atan2(bestTarget.x - originX, Math.max(1.0, originZ - bestTarget.z));
+    const maxMicroRad = (5 * Math.PI) / 180; // ±5°上限
+    return Math.max(-maxMicroRad, Math.min(maxMicroRad, rawRad));
   }
 
   private pushBullet(

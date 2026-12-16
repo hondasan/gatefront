@@ -290,7 +290,7 @@ describe('GateSystem & CombatSystem', () => {
     expect(attackCount).toBeGreaterThanOrEqual(1);
   });
 
-  it('オートエイムが±45°以内の敵・正面赤ゲート・ボスへ自動照準する', () => {
+  it('直線弾幕は正面±0.6幅のみ最大±5°で微補正し、手前（Z大）優先ヒットと兵士スタガー連射・弾種反映が機能する', () => {
     const rng = new SeededRandom(7);
     const combat = new CombatSystem();
     const upgrades = new UpgradeSystem();
@@ -308,39 +308,98 @@ describe('GateSystem & CombatSystem', () => {
       upgrades,
     });
 
-    // 1. 斜め前方の敵へのオートエイム
-    encounters.spawnEnemy({
+    // 1. レーン外の敵（x=3.2）には曲がらず真っ直ぐ（lastAimYaw === 0）
+    const offLane = encounters.spawnEnemy({
       kind: 'robot',
       x: 3.2,
-      z: -10,
+      z: -12,
       maxHp: 200,
       vz: 0,
     });
     combat.update(0.05, 0, stats, upgrades, gates, encounters, boss, 1, rng);
-    expect(combat.lastAimYaw).toBeGreaterThan(0.15);
-    expect(combat.bullets.some((b) => b.vx > 2)).toBe(true);
+    expect(combat.lastAimYaw).toBe(0);
 
-    // 2. 正面レーンに射撃可能赤ゲートがある場合はゲートを優先
-    gates.createCustomGate({
-      x: -0.2,
+    // 2. 正面幅±0.6以内の敵（x=0.45）には最大±5°以内の微補正のみ行う
+    encounters.enemies = [offLane];
+    encounters.spawnEnemy({
+      kind: 'robot',
+      x: 0.45,
+      z: -14,
+      maxHp: 200,
+      vz: 0,
+    });
+    combat.update(0.22, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+    expect(combat.lastAimYaw).toBeGreaterThan(0);
+    expect(combat.lastAimYaw).toBeLessThanOrEqual((5 * Math.PI) / 180 + 1e-6);
+
+    // 3. 手前（Zが大きい側）優先：赤ゲート（z=-14）の手前（z=-10）に敵がいる場合、先に敵へ命中しゲートに吸われない
+    encounters.reset();
+    gates.reset();
+    const frontEnemy = encounters.spawnEnemy({
+      kind: 'robot',
+      x: 0,
+      z: -10,
+      maxHp: 300,
+      vz: 0,
+    });
+    const backGate = gates.createCustomGate({
+      x: 0,
       z: -14,
       visualType: 'red',
       effectKind: 'damage',
-      value: -10,
+      value: -20,
       isNegative: true,
-      invertHp: 60,
+      invertHp: 100,
     });
-    combat.update(0.25, 0, stats, upgrades, gates, encounters, boss, 1, rng);
-    expect(Math.abs(combat.lastAimYaw)).toBeLessThan(0.15);
+    // 弾を直接敵の手前に1発配置して1フレーム進行
+    combat.bullets = [
+      {
+        x: 0,
+        y: 0.78,
+        z: -9.5,
+        vx: 0,
+        vz: -54,
+        damage: 30,
+        remainingRange: 30,
+        maxRange: 30,
+        pierceLeft: 0,
+        hitIds: new Set<number>(),
+        color: '#fde047',
+        scale: 1,
+        hitWidthMul: 1,
+        dotDps: 0,
+        isBeam: false,
+        aoeRadius: 0,
+        chainCount: 0,
+        homing: 0,
+        hasMolten: false,
+        hasFrost: false,
+        hasSplit: false,
+        isSplitChild: false,
+        flightTime: 0,
+      },
+    ];
+    combat.update(1 / 60, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+    expect(frontEnemy.hp).toBeLessThan(300);
+    expect(backGate.invertProgress).toBe(0);
 
-    // 3. ボス戦で横へ移動したボスへ追従
-    gates.reset();
-    encounters.reset();
-    const activeBoss = boss.spawnBoss(0, 1);
-    activeBoss.x = -3.8;
-    activeBoss.z = -18;
-    combat.update(0.25, 0, stats, upgrades, gates, encounters, boss, 1, rng);
-    expect(combat.lastAimYaw).toBeLessThan(-0.05);
+    // 4. 兵士スタガー連射＆弾種反映（12名＋熔火弾で兵士弾にもhasMolten＆#fb923c色が乗る）
+    combat.reset(12);
+    upgrades.grantEquipment('bullet_molten');
+    const moltenStats = combat.computeStats({
+      baseDamagePct: 100,
+      bonusDamagePct: 0,
+      bonusFireRatePct: 0,
+      baseBullets: 1,
+      bonusBullets: 0,
+      bonusRange: 0,
+      overdriveActive: false,
+      upgrades,
+    });
+    for (let i = 0; i < 6; i++) {
+      combat.update(1 / 30, 0, moltenStats, upgrades, gates, encounters, boss, 1, rng);
+    }
+    expect(combat.bullets.some((b) => b.hasMolten && b.color === '#fb923c')).toBe(true);
   });
 
   it('新主武器6種の固有特性（ブーメラン・螺旋・広幅ショックウェーブ・火炎燃焼・強追尾ミサイル・スナイパー）が機能する', () => {
@@ -468,5 +527,84 @@ describe('GateSystem & CombatSystem', () => {
     }
     const hasHeavyElite = enc.enemies.some((e) => e.isElite || e.kind === 'tank' || e.kind === 'mech');
     expect(hasHeavyElite).toBe(false);
+  });
+
+  it('赤門詳細ステップ通知・弾数×2反転・短縮間隔(38〜44m)と敵ノックバック＆Tier1〜3ロボ赤円非発射が機能する', () => {
+    const rng = new SeededRandom(55);
+    const gates = new GateSystem();
+    gates.reset(0);
+    gates.updateSpawn(22, 1, rng); // 18 + 22 = 40 >= 38 で1回目出現
+    expect(gates.gates.length).toBe(2);
+
+    const mulGate = gates.createCustomGate({
+      x: 0,
+      z: -12,
+      visualType: 'red',
+      effectKind: 'bullets_mul',
+      value: -2,
+      isNegative: true,
+      invertHp: 40,
+      maxInvertedValue: 2,
+    });
+    const stepRes = gates.applyBulletHitToGateDetailed(mulGate, 45, 1);
+    expect(stepRes.inverted).toBe(true);
+    expect(stepRes.stepLabel).toBe('弾数 ×2 反転!');
+    expect(mulGate.value).toBe(2);
+
+    const passOut = gates.advanceAndCheckPass(20, 0.7, 0, {
+      isSolo: false,
+      primaryMaxLevel: 1,
+    });
+    expect(passOut.some((p) => p.bulletsMultiplier === 2)).toBe(true);
+
+    // 敵ノックバック＆Tier1〜3通常ロボ赤円非発射・Tier4解禁・Tier1ドローン猶予>=1.75s
+    const combat = new CombatSystem();
+    const upgrades = new UpgradeSystem();
+    const encounters = new EncounterSystem();
+    const boss = new BossSystem();
+    const stats = combat.computeStats({
+      baseDamagePct: 100,
+      bonusDamagePct: 0,
+      bonusFireRatePct: 0,
+      baseBullets: 1,
+      bonusBullets: 0,
+      bonusRange: 0,
+      overdriveActive: false,
+      upgrades,
+    });
+    const robo = encounters.spawnEnemy({
+      kind: 'robot',
+      x: 0,
+      z: -15,
+      maxHp: 500,
+      vz: 0,
+      attackCooldown: 0.05,
+    });
+    const initZ = robo.z;
+    for (let i = 0; i < 15; i++) {
+      combat.update(1 / 30, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+    }
+    expect(robo.z).toBeLessThan(initZ);
+    expect(robo.hitBounce).toBeGreaterThan(0);
+
+    const encOutTier3 = encounters.update(0.1, 0, 3, 10.8);
+    expect(encOutTier3.enemyAttacks).toHaveLength(0);
+
+    robo.attackCooldown = 0.01;
+    const encOutTier4 = encounters.update(0.1, 0, 4, 10.8);
+    expect(encOutTier4.enemyAttacks).toHaveLength(1);
+
+    encounters.reset();
+    encounters.spawnEnemy({
+      kind: 'drone',
+      x: 0,
+      z: -18,
+      maxHp: 100,
+      vz: 0,
+      attackCooldown: 0.01,
+    });
+    const droneAtk = encounters.update(0.1, 0, 1, 10.8);
+    expect(droneAtk.enemyAttacks).toHaveLength(1);
+    expect(droneAtk.enemyAttacks[0].countdown).toBeGreaterThanOrEqual(1.75);
   });
 });

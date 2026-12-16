@@ -8,6 +8,7 @@ export type GateEffectKind =
   | 'fire_rate'
   | 'airstrike'
   | 'bullets'
+  | 'bullets_mul'
   | 'max_hp'
   | 'armor_add'
   | 'hp_heal'
@@ -57,6 +58,7 @@ export interface GatePassOutcome {
   fireRatePctDelta: number;
   airstrikeAdd: number;
   bulletsDelta: number;
+  bulletsMultiplier: number;
   maxHpDelta: number;
   armorDelta: number;
   hpHealPct: number;
@@ -75,7 +77,15 @@ export interface PendingGuardSpawn {
   isElite: boolean;
 }
 
-const PHASE_DISTANCES = [72, 84, 70, 74] as const;
+export interface GateHitResult {
+  inverted: boolean;
+  stepped: boolean;
+  prevValue: number;
+  newValue: number;
+  stepLabel: string | null;
+}
+
+const PHASE_DISTANCES = [38, 44, 36, 42] as const;
 
 export class GateSystem {
   gates: ActiveGate[] = [];
@@ -91,7 +101,7 @@ export class GateSystem {
     this.gates = [];
     this.pendingGuardSpawns = [];
     this.soloGatePassCount = soloPassCount;
-    this.spawnDistanceAccum = 34;
+    this.spawnDistanceAccum = 18;
     this.spawnPhase = 0;
     this.spawnedPairCount = 0;
     this.grantedStarterWeapon = false;
@@ -113,14 +123,14 @@ export class GateSystem {
     if (this.spawnDistanceAccum >= threshold) {
       this.spawnDistanceAccum = 0;
       this.spawnPhase = (this.spawnPhase + 1) % PHASE_DISTANCES.length;
-      this.spawnPair(tier, rng, -66, ownedPrimaryIds);
+      this.spawnPair(tier, rng, -54, ownedPrimaryIds);
     }
   }
 
   spawnPair(
     tier: number,
     rng: SeededRandom,
-    z: number = -66,
+    z: number = -54,
     ownedPrimaryIds: string[] = ['primary_blue_falcon']
   ): void {
     this.spawnedPairCount += 1;
@@ -246,6 +256,31 @@ export class GateSystem {
   ): ActiveGate {
     const invertHp = 95 + (tier - 1) * 38;
     const stepDamageCost = 20 + (tier - 1) * 7;
+
+    if (rng.next() < 0.12) {
+      return {
+        id: this.nextGateId++,
+        x,
+        z,
+        width: 3.9,
+        visualType: 'red',
+        effectKind: 'bullets_mul',
+        value: -2,
+        isNegative: true,
+        invertProgress: 0,
+        invertHp: 110 + (tier - 1) * 42,
+        inverted: false,
+        passed: false,
+        hitFlash: 0,
+        countUpMode: false,
+        initialAbsValue: 2,
+        stepValue: 1,
+        stepDamageAccum: 0,
+        stepDamageCost,
+        maxInvertedValue: 2,
+      };
+    }
+
     const redPool: Array<{
       kind: 'soldiers' | 'fire_rate' | 'damage' | 'bullets';
       value: number;
@@ -253,9 +288,9 @@ export class GateSystem {
       maxPos: number;
       countUp: boolean;
     }> = [
-      { kind: 'soldiers', value: -rng.int(3, 5), step: 1, maxPos: 3, countUp: true },
-      { kind: 'fire_rate', value: -20, step: 5, maxPos: 20, countUp: true },
-      { kind: 'damage', value: -20, step: 5, maxPos: 20, countUp: true },
+      { kind: 'soldiers', value: -rng.int(3, 5), step: 1, maxPos: 5, countUp: true },
+      { kind: 'fire_rate', value: -20, step: 5, maxPos: 30, countUp: true },
+      { kind: 'damage', value: -20, step: 5, maxPos: 30, countUp: true },
       { kind: 'bullets', value: -1, step: 1, maxPos: 1, countUp: false },
     ];
     const pick = rng.pick(redPool);
@@ -520,12 +555,12 @@ export class GateSystem {
 
     if (visualType === 'blue') {
       const bluePool: Array<{ kind: GateEffectKind; value: number }> = [
-        { kind: 'soldiers', value: rng.int(2, 3) },
-        { kind: 'fire_rate', value: 16 },
-        { kind: 'support_charge', value: 35 },
+        { kind: 'soldiers', value: rng.int(3, 5) },
+        { kind: 'fire_rate', value: 22 },
+        { kind: 'support_charge', value: 40 },
         { kind: 'airstrike', value: 1 },
       ];
-      if (rng.next() < 0.14) {
+      if (rng.next() < 0.16) {
         return this.makePositiveGate(x, z, tier, 'blue', 'soldiers_mul', 2);
       }
       const pick = rng.pick(bluePool);
@@ -535,12 +570,12 @@ export class GateSystem {
     if (visualType === 'green') {
       const greenPool: Array<{ kind: GateEffectKind; value: number }> = [
         { kind: 'bullets', value: 1 },
-        { kind: 'max_hp', value: 20 },
-        { kind: 'hp_heal', value: 30 },
+        { kind: 'max_hp', value: 25 },
+        { kind: 'hp_heal', value: 35 },
         { kind: 'armor_add', value: 1 },
-        { kind: 'damage', value: 18 },
+        { kind: 'damage', value: 28 },
         { kind: 'range', value: 3 },
-        { kind: 'legion_damage', value: 22 },
+        { kind: 'legion_damage', value: 35 },
       ];
       const pick = rng.pick(greenPool);
       return this.makePositiveGate(x, z, tier, 'green', pick.kind, pick.value);
@@ -555,17 +590,35 @@ export class GateSystem {
    * - 負から正へ反転した瞬間のみ true を返す
    */
   applyBulletHitToGate(gate: ActiveGate, damage: number, invertSpeedMul: number = 1.0): boolean {
-    if (gate.passed) return false;
+    return this.applyBulletHitToGateDetailed(gate, damage, invertSpeedMul).inverted;
+  }
+
+  applyBulletHitToGateDetailed(
+    gate: ActiveGate,
+    damage: number,
+    invertSpeedMul: number = 1.0
+  ): GateHitResult {
+    const empty: GateHitResult = {
+      inverted: false,
+      stepped: false,
+      prevValue: gate.value,
+      newValue: gate.value,
+      stepLabel: null,
+    };
+    if (gate.passed) return empty;
 
     if (gate.countUpMode) {
-      if (gate.value >= gate.maxInvertedValue && !gate.isNegative) return false;
+      if (gate.value >= gate.maxInvertedValue && !gate.isNegative) return empty;
       gate.hitFlash = 1.0;
       gate.stepDamageAccum += damage * invertSpeedMul;
       const cost = Math.max(10, gate.stepDamageCost);
+      const prevValue = gate.value;
       let newlyInverted = false;
+      let stepped = false;
 
       while (gate.stepDamageAccum >= cost && gate.value < gate.maxInvertedValue) {
         gate.stepDamageAccum -= cost;
+        stepped = true;
         const wasNeg = gate.value < 0;
         let nextVal = gate.value + gate.stepValue;
         if (wasNeg && nextVal >= 0) {
@@ -583,12 +636,28 @@ export class GateSystem {
 
       if (gate.isNegative) {
         const ratioRemaining = Math.abs(gate.value) / Math.max(1, gate.initialAbsValue);
-        gate.invertProgress = Math.max(0.08, Math.min(0.95, 1 - ratioRemaining + (gate.stepDamageAccum / cost) * 0.15));
+        gate.invertProgress = Math.max(
+          0.08,
+          Math.min(0.95, 1 - ratioRemaining + (gate.stepDamageAccum / cost) * 0.15)
+        );
       }
-      return newlyInverted;
+
+      let stepLabel: string | null = null;
+      if (stepped && gate.value !== prevValue) {
+        const fmt = (v: number) => (v >= 0 ? `+${v}` : `${v}`);
+        stepLabel = newlyInverted ? `${fmt(prevValue)} → ${fmt(gate.value)}!` : `${fmt(prevValue)} → ${fmt(gate.value)}`;
+      }
+      return {
+        inverted: newlyInverted,
+        stepped,
+        prevValue,
+        newValue: gate.value,
+        stepLabel,
+      };
     }
 
-    if (!gate.isNegative || gate.inverted) return false;
+    if (!gate.isNegative || gate.inverted) return empty;
+    const prevValue = gate.value;
     gate.hitFlash = 1.0;
     gate.invertProgress = Math.min(
       1,
@@ -597,11 +666,23 @@ export class GateSystem {
     if (gate.invertProgress >= 1) {
       gate.inverted = true;
       gate.isNegative = false;
-      gate.value = Math.abs(gate.value);
-      gate.visualType = gate.effectKind === 'bullets' || gate.effectKind === 'damage' ? 'green' : 'blue';
-      return true;
+      gate.value = gate.effectKind === 'bullets_mul' ? 2 : Math.abs(gate.value);
+      gate.visualType =
+        gate.effectKind === 'bullets' ||
+        gate.effectKind === 'bullets_mul' ||
+        gate.effectKind === 'damage'
+          ? 'green'
+          : 'blue';
+      return {
+        inverted: true,
+        stepped: true,
+        prevValue,
+        newValue: gate.value,
+        stepLabel:
+          gate.effectKind === 'bullets_mul' ? '弾数 ×2 反転!' : '弾数 +1 反転!',
+      };
     }
-    return false;
+    return empty;
   }
 
   advanceAndCheckPass(
@@ -655,6 +736,7 @@ export class GateSystem {
       fireRatePctDelta: 0,
       airstrikeAdd: 0,
       bulletsDelta: 0,
+      bulletsMultiplier: 1,
       maxHpDelta: 0,
       armorDelta: 0,
       hpHealPct: 0,
@@ -682,6 +764,13 @@ export class GateSystem {
         break;
       case 'bullets':
         outcome.bulletsDelta = gate.value;
+        break;
+      case 'bullets_mul':
+        if (gate.isNegative) {
+          outcome.bulletsDelta = -1;
+        } else {
+          outcome.bulletsMultiplier = Math.max(2, gate.value);
+        }
         break;
       case 'max_hp':
         outcome.maxHpDelta = gate.value;
@@ -781,6 +870,12 @@ export class GateSystem {
           top: gate.inverted ? '弾数(反転)' : '弾数',
           main: gate.isNegative ? '÷2' : `+${gate.value}`,
           sub: gate.isNegative ? '撃って反転!' : '',
+        };
+      case 'bullets_mul':
+        return {
+          top: gate.inverted ? '弾数(反転)' : '弾数',
+          main: gate.isNegative ? '÷2' : '×2',
+          sub: gate.isNegative ? '撃って×2反転!' : '',
         };
       case 'max_hp':
         return {
@@ -950,6 +1045,17 @@ export class GateSystem {
         const next = best.isNegative
           ? Math.max(1, Math.floor(state.bulletsPerShot / 2))
           : state.bulletsPerShot + best.value;
+        return {
+          label: '弾数',
+          before: `${state.bulletsPerShot}発`,
+          after: `${next}発`,
+          positive,
+        };
+      }
+      case 'bullets_mul': {
+        const next = best.isNegative
+          ? Math.max(1, Math.floor(state.bulletsPerShot / 2))
+          : Math.min(12, state.bulletsPerShot * Math.max(2, best.value));
         return {
           label: '弾数',
           before: `${state.bulletsPerShot}発`,

@@ -51,6 +51,15 @@ interface HitCrossItem {
   maxLife: number;
 }
 
+interface FloatingPopupItem {
+  active: boolean;
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  life: number;
+  maxLife: number;
+  baseScale: number;
+}
+
 interface GateMeshBundle {
   group: THREE.Group;
   frameMat: THREE.MeshStandardMaterial;
@@ -164,6 +173,7 @@ export class BattleRenderer {
   private particles: ParticleItem[] = [];
   private shockwaves: ShockwaveItem[] = [];
   private hitCrosses: HitCrossItem[] = [];
+  private floatingPopups: FloatingPopupItem[] = [];
   private readonly maxParticles = 180;
   private dummy = new THREE.Object3D();
   private tmpColor = new THREE.Color();
@@ -255,7 +265,7 @@ export class BattleRenderer {
   private setupScene(): void {
     const initialStage = STAGES[0];
     this.scene.background = new THREE.Color(initialStage.palette.skyBottom);
-    this.scene.fog = new THREE.Fog(initialStage.palette.fogColor, 34, 122);
+    this.scene.fog = new THREE.Fog(initialStage.palette.fogColor, 50, 135);
 
     this.scene.add(this.ambientLight);
     this.sunLight.position.set(-14, 24, 14);
@@ -541,7 +551,7 @@ export class BattleRenderer {
     this.bulletCoreInstanced = new THREE.InstancedMesh(
       bulletCoreGeo,
       new THREE.MeshBasicMaterial({ color: '#ffffff' }),
-      300
+      420
     );
     this.initInstancedMesh(this.bulletCoreInstanced);
 
@@ -555,7 +565,7 @@ export class BattleRenderer {
         opacity: 0.72,
         depthWrite: false,
       }),
-      300
+      420
     );
     this.initInstancedMesh(this.bulletGlowInstanced);
 
@@ -656,6 +666,29 @@ export class BattleRenderer {
         mat,
         life: 0,
         maxLife: 0.14,
+      });
+    }
+
+    // 3Dワールド空間フローティングテキストプール (30個)
+    for (let i = 0; i < 30; i++) {
+      const mat = new THREE.SpriteMaterial({
+        transparent: true,
+        opacity: 1,
+        depthTest: false,
+        depthWrite: false,
+        fog: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.renderOrder = 20;
+      this.scene.add(sprite);
+      this.floatingPopups.push({
+        active: false,
+        sprite,
+        mat,
+        life: 0,
+        maxLife: 0.75,
+        baseScale: 1.0,
       });
     }
 
@@ -856,7 +889,21 @@ export class BattleRenderer {
       this.camera.lookAt(this.camCurrentLook);
     } else {
       this.camera.position.lerp(this.camBattlePos, 0.16);
-      this.camera.lookAt(this.camBattleLook);
+      if (snap.shakeIntensity > 0.005) {
+        const amp = snap.shakeIntensity * snap.shakeIntensity * 0.65;
+        const sx = Math.sin(snap.time * 79) * amp;
+        const sy = Math.cos(snap.time * 67) * amp * 0.8;
+        this.camera.position.x += sx;
+        this.camera.position.y += sy;
+        this.camCurrentLook.set(
+          this.camBattleLook.x + sx * 0.55,
+          this.camBattleLook.y + sy * 0.55,
+          this.camBattleLook.z
+        );
+        this.camera.lookAt(this.camCurrentLook);
+      } else {
+        this.camera.lookAt(this.camBattleLook);
+      }
     }
 
     // 随伴兵士 本格SDモデルプール同期
@@ -896,7 +943,7 @@ export class BattleRenderer {
     }
 
     // 二重構造エネルギー弾幕 InstancedMesh
-    const bulletCount = Math.min(300, snap.bullets.length);
+    const bulletCount = Math.min(420, snap.bullets.length);
     this.bulletCoreInstanced.count = bulletCount;
     this.bulletGlowInstanced.count = bulletCount;
     for (let i = 0; i < bulletCount; i++) {
@@ -957,8 +1004,13 @@ export class BattleRenderer {
       const walkBob = isStatic ? 0 : Math.abs(Math.cos(walkPhase)) * 0.06;
       const swing = isStatic ? 0 : Math.sin(walkPhase) * 0.5;
 
+      const hb = e.hitBounce ?? 0;
       inst.root.position.set(e.x, e.y + hover + walkBob, e.z);
-      inst.root.scale.setScalar(e.scale);
+      inst.root.scale.set(
+        e.scale * (1 + hb * 0.18),
+        e.scale * (1 + hb * 0.1),
+        e.scale * (1 - hb * 0.1)
+      );
       inst.root.rotation.z = e.hitFlash > 0.2 ? Math.sin(snap.time * 40) * 0.1 : 0;
 
       if (inst.leftLeg) inst.leftLeg.rotation.x = swing;
@@ -1037,9 +1089,10 @@ export class BattleRenderer {
       this.bomberGroup.position.set(Math.sin(snap.time * 4) * 1.2, 8.5, z);
     }
 
-    // パーティクル＆衝撃波＆X字ヒット閃光更新
+    // パーティクル＆衝撃波＆X字ヒット閃光＆ポップアップ更新
     this.updateParticles(dt, snap);
     this.updateShockwavesAndCrosses(dt, snap);
+    this.updateFloatingPopups(dt, snap);
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -1728,6 +1781,46 @@ export class BattleRenderer {
       const t = c.life / c.maxLife;
       c.group.scale.setScalar(0.95 + t * 0.55);
       c.mat.opacity = 1 - t;
+    }
+  }
+
+  private updateFloatingPopups(dt: number, snap: FrameSnapshot): void {
+    for (const ev of snap.floatingTextEvents) {
+      let slot = this.floatingPopups.find((p) => !p.active);
+      if (!slot) {
+        slot = this.floatingPopups.reduce((oldest, cur) =>
+          cur.life > oldest.life ? cur : oldest
+        );
+      }
+      slot.active = true;
+      slot.life = 0;
+      slot.maxLife = 0.75;
+      slot.baseScale = ev.scale ?? 1.0;
+      slot.mat.map = this.textures.getPopupTexture(ev.text, ev.color);
+      slot.mat.opacity = 1;
+      slot.mat.needsUpdate = true;
+      slot.sprite.position.set(ev.x, ev.y, ev.z);
+      slot.sprite.scale.set(3.4 * slot.baseScale, 0.85 * slot.baseScale, 1);
+      slot.sprite.visible = true;
+    }
+
+    for (const p of this.floatingPopups) {
+      if (!p.active) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        p.sprite.visible = false;
+        continue;
+      }
+      const t = p.life / p.maxLife;
+      p.sprite.position.y += 2.2 * dt;
+      const popScale = t < 0.16 ? 0.8 + (t / 0.16) * 0.35 : 1.15 - (t - 0.16) * 0.18;
+      p.sprite.scale.set(
+        3.4 * p.baseScale * popScale,
+        0.85 * p.baseScale * popScale,
+        1
+      );
+      p.mat.opacity = t > 0.35 ? Math.max(0, 1 - (t - 0.35) / 0.65) : 1;
     }
   }
 

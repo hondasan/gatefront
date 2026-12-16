@@ -16,6 +16,20 @@ export function GameHUD() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-2.5 sm:p-4">
+      {hud.screenFlash && hud.screenFlash.intensity > 0.01 && (
+        <div
+          className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-75"
+          style={{
+            opacity: hud.screenFlash.intensity,
+            background:
+              hud.screenFlash.tone === 'damage'
+                ? 'radial-gradient(circle, transparent 48%, rgba(239,68,68,0.62) 100%)'
+                : hud.screenFlash.tone === 'cyan'
+                  ? 'radial-gradient(circle, transparent 42%, rgba(56,189,248,0.52) 100%)'
+                  : 'radial-gradient(circle, transparent 42%, rgba(250,204,21,0.55) 100%)',
+          }}
+        />
+      )}
       {/* 上段エリア: モバイルは2段（上段左右: HP/スコア、下段中央: ステージ/ボス）、PC(md以上)は1行3列 */}
       <div className="grid grid-cols-2 items-start gap-1.5 md:flex md:items-start md:justify-between md:gap-2">
         {/* 左上: HP・部隊・装甲7マス・階級進捗・コンボ */}
@@ -122,35 +136,39 @@ export function GameHUD() {
               )}
             </div>
           ) : (
-            <div className="hud-panel hud-cut-center flex w-full max-w-[295px] flex-col items-center px-4 py-1 sm:px-5 sm:py-1.5">
+            <div className="hud-panel hud-cut-center flex w-full max-w-[440px] flex-col items-center px-4 py-1 sm:min-w-[330px] sm:px-5 sm:py-1.5">
               <div className="flex items-center gap-2.5 text-xs font-black sm:gap-3 sm:text-sm">
-                <span className="text-sky-300">{hud.distance} m</span>
-                <span className="hidden text-white md:inline">{hud.stageName}</span>
-                <span className="text-amber-300">ボス ×{hud.bossKills}</span>
+                <span className="shrink-0 whitespace-nowrap text-sky-300">{hud.distance} m</span>
+                <span className="hidden shrink-0 whitespace-nowrap text-white md:inline">
+                  {hud.stageName}
+                </span>
+                <span className="shrink-0 whitespace-nowrap text-amber-300">
+                  ボス ×{hud.bossKills}
+                </span>
               </div>
               <div className="mt-0.5 flex w-full items-center justify-between gap-2 text-[10px] font-bold sm:mt-1 sm:text-[11px]">
                 <span
-                  className={
+                  className={`shrink-0 whitespace-nowrap ${
                     hud.leftCrisisRemaining !== null || hud.leftMisstepRemaining !== null
                       ? 'animate-pulse rounded bg-rose-500/30 px-1 text-rose-300'
                       : hud.leftPressure >= 6
                         ? 'rounded bg-orange-500/30 px-1 text-orange-300'
                         : 'text-slate-300'
-                  }
+                  }`}
                 >
                   左 {hud.leftPressure}/10
                 </span>
-                <span className="border-b-2 border-sky-400 px-1.5 pb-0.5 text-sky-100">
+                <span className="shrink-0 whitespace-nowrap border-b-2 border-sky-400 px-1.5 pb-0.5 text-sky-100">
                   撃破 {hud.waveKills}/{hud.waveTarget}
                 </span>
                 <span
-                  className={
+                  className={`shrink-0 whitespace-nowrap ${
                     hud.rightCrisisRemaining !== null || hud.rightMisstepRemaining !== null
                       ? 'animate-pulse rounded bg-rose-500/30 px-1 text-rose-300'
                       : hud.rightPressure >= 6
                         ? 'rounded bg-orange-500/30 px-1 text-orange-300'
                         : 'text-slate-300'
-                  }
+                  }`}
                 >
                   右 {hud.rightPressure}/10
                 </span>

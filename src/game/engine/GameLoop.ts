@@ -9,6 +9,7 @@ export class GameLoop {
   private running = false;
 
   private slowMoScale = 1.0;
+  private slowMoStartScale = 0.34;
   private slowMoRemaining = 0;
   private slowMoDuration = 0.38;
   private consecutiveErrors = 0;
@@ -74,7 +75,17 @@ export class GameLoop {
 
   triggerSlowMotion(scale: number = 0.34, durationSec: number = 0.38): void {
     this.slowMoScale = Math.max(0.15, Math.min(1.0, scale));
+    this.slowMoStartScale = this.slowMoScale;
     this.slowMoDuration = Math.max(0.1, durationSec);
+    this.slowMoRemaining = this.slowMoDuration;
+  }
+
+  triggerHitStop(durationSec: number = 0.05, scale: number = 0.12): void {
+    // ジャスト回避など長めのスロー中は上書きしない
+    if (this.slowMoRemaining > 0.14) return;
+    this.slowMoScale = Math.max(0.05, Math.min(0.6, scale));
+    this.slowMoStartScale = this.slowMoScale;
+    this.slowMoDuration = Math.max(0.03, Math.min(0.1, durationSec));
     this.slowMoRemaining = this.slowMoDuration;
   }
 
@@ -89,6 +100,6 @@ export class GameLoop {
     }
     this.slowMoRemaining = Math.max(0, this.slowMoRemaining - rawDt);
     const t = 1 - this.slowMoRemaining / this.slowMoDuration;
-    this.slowMoScale = 0.34 + (1.0 - 0.34) * (t * t);
+    this.slowMoScale = this.slowMoStartScale + (1.0 - this.slowMoStartScale) * (t * t);
   }
 }

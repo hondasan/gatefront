@@ -16,6 +16,8 @@ export class AudioEngine {
 
   private lastShotSoundAt = 0;
   private lastHitSoundAt = 0;
+  private lastKillSoundAt = 0;
+  private lastGateStepAt = 0;
 
   unlock(): void {
     if (typeof window === 'undefined') return;
@@ -161,7 +163,7 @@ export class AudioEngine {
     osc.stop(startTime + duration + 0.02);
   }
 
-  playShot(weaponId: string): void {
+  playShot(weaponId: string, soldiersCount: number = 0): void {
     if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
     const nowMs = performance.now();
     if (nowMs - this.lastShotSoundAt < 55) return;
@@ -207,6 +209,22 @@ export class AudioEngine {
     gain.connect(this.seGain);
     osc.start(now);
     osc.stop(now + 0.08);
+
+    // 随伴兵士が増えた際の低音パンチレイヤー
+    if (soldiersCount >= 3) {
+      const punchOsc = this.ctx.createOscillator();
+      const punchGain = this.ctx.createGain();
+      punchOsc.type = 'triangle';
+      punchOsc.frequency.setValueAtTime(115 + Math.min(40, soldiersCount * 1.5), now);
+      punchOsc.frequency.exponentialRampToValueAtTime(55, now + 0.055);
+      const punchVol = Math.min(0.11, 0.04 + soldiersCount * 0.003);
+      punchGain.gain.setValueAtTime(punchVol, now);
+      punchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      punchOsc.connect(punchGain);
+      punchGain.connect(this.seGain);
+      punchOsc.start(now);
+      punchOsc.stop(now + 0.065);
+    }
   }
 
   playHit(): void {
@@ -217,11 +235,30 @@ export class AudioEngine {
     this.playNote(this.seGain, 190, 'triangle', 0.04, 0.08, this.ctx.currentTime);
   }
 
-  playKill(): void {
+  playKill(combo: number = 1): void {
     if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastKillSoundAt < 35) return;
+    this.lastKillSoundAt = nowMs;
+
+    const penta = [1.0, 1.122, 1.26, 1.498, 1.682, 2.0, 2.245, 2.52];
+    const idx = Math.min(penta.length - 1, Math.floor(Math.max(0, combo - 1) / 3));
+    const mul = penta[idx];
     const now = this.ctx.currentTime;
-    this.playNote(this.seGain, 280, 'sawtooth', 0.09, 0.14, now);
-    this.playNote(this.seGain, 420, 'triangle', 0.08, 0.12, now + 0.03);
+    this.playNote(this.seGain, 280 * mul, 'sawtooth', 0.085, 0.13, now);
+    this.playNote(this.seGain, 420 * mul, 'triangle', 0.08, 0.12, now + 0.028);
+  }
+
+  playGateStep(stepHint: number = 0): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastGateStepAt < 40) return;
+    this.lastGateStepAt = nowMs;
+
+    const freq = 520 * Math.pow(1.09, Math.min(8, Math.max(0, stepHint)));
+    const now = this.ctx.currentTime;
+    this.playNote(this.seGain, freq, 'triangle', 0.07, 0.18, now);
+    this.playNote(this.seGain, freq * 1.5, 'sine', 0.06, 0.11, now + 0.02);
   }
 
   playGatePass(positive: boolean): void {
@@ -240,9 +277,10 @@ export class AudioEngine {
   playGateInvert(): void {
     if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    this.playNote(this.seGain, 698.46, 'sine', 0.1, 0.26, now);
-    this.playNote(this.seGain, 1046.5, 'triangle', 0.16, 0.28, now + 0.05);
-    this.playNote(this.seGain, 1396.91, 'sine', 0.22, 0.24, now + 0.11);
+    this.playNote(this.seGain, 698.46, 'sine', 0.1, 0.24, now);
+    this.playNote(this.seGain, 880.0, 'triangle', 0.12, 0.24, now + 0.035);
+    this.playNote(this.seGain, 1046.5, 'triangle', 0.16, 0.26, now + 0.07);
+    this.playNote(this.seGain, 1396.91, 'sine', 0.24, 0.25, now + 0.105);
   }
 
   playDodgeSlow(): void {

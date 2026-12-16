@@ -362,6 +362,7 @@ export interface EnemySnapshotItem {
   z: number;
   hpRatio: number;
   hitFlash: number;
+  hitBounce?: number;
   scale: number;
   shielded: boolean;
 }
@@ -452,6 +453,15 @@ export interface HitCrossEvent {
   color: string;
 }
 
+export interface FloatingTextEvent {
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  color: string;
+  scale?: number;
+}
+
 export interface EnemyProjectileSnapshot {
   x: number;
   y: number;
@@ -511,6 +521,8 @@ export interface FrameSnapshot {
   particleBursts: ParticleBurstEvent[];
   shockwaveEvents: ShockwaveEvent[];
   hitCrossEvents: HitCrossEvent[];
+  floatingTextEvents: FloatingTextEvent[];
+  shakeIntensity: number;
   enemyProjectiles: EnemyProjectileSnapshot[];
 }
 
@@ -581,6 +593,10 @@ export interface HudState {
   }>;
   laneWarningText: string | null;
   activeEncounterText: string | null;
+  screenFlash: {
+    tone: 'damage' | 'cyan' | 'gold';
+    intensity: number;
+  } | null;
   runSummary: {
     score: number;
     distance: number;

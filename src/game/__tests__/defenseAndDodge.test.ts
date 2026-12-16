@@ -124,4 +124,56 @@ describe('DefenseLaneSystem & DodgeSystem', () => {
     });
     expect(ult.hpDamage).toBeGreaterThanOrEqual(240);
   });
+
+  it('Tier1〜2では連続被弾ペナルティが0.10/stack（最大2スタック）に緩和される', () => {
+    const dodgeEarly = new DodgeSystem();
+    const dodgeLate = new DodgeSystem();
+
+    for (let i = 0; i < 4; i++) {
+      dodgeEarly.applyIncomingHit({
+        rawDamage: 50,
+        armorPiercing: true,
+        isUltimate: false,
+        armor: 0,
+        damageReduceRatio: 0,
+        isSolo: false,
+        maxHp: 200,
+        tier: 1,
+      });
+      dodgeLate.applyIncomingHit({
+        rawDamage: 50,
+        armorPiercing: true,
+        isUltimate: false,
+        armor: 0,
+        damageReduceRatio: 0,
+        isSolo: false,
+        maxHp: 200,
+        tier: 4,
+      });
+    }
+
+    const earlyHit = dodgeEarly.applyIncomingHit({
+      rawDamage: 50,
+      armorPiercing: true,
+      isUltimate: false,
+      armor: 0,
+      damageReduceRatio: 0,
+      isSolo: false,
+      maxHp: 200,
+      tier: 1,
+    });
+    const lateHit = dodgeLate.applyIncomingHit({
+      rawDamage: 50,
+      armorPiercing: true,
+      isUltimate: false,
+      armor: 0,
+      damageReduceRatio: 0,
+      isSolo: false,
+      maxHp: 200,
+      tier: 4,
+    });
+
+    expect(earlyHit.hpDamage).toBe(60); // 50 * (1 + 2 * 0.10)
+    expect(lateHit.hpDamage).toBe(94); // Math.round(50 * (1 + 4 * 0.22))
+  });
 });

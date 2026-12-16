@@ -21,6 +21,7 @@ export interface ActiveEnemy {
   supportValue: number;
   contactDamage: number;
   hitFlash: number;
+  hitBounce: number;
   burnTimer: number;
   burnDps: number;
   slowTimer: number;
@@ -118,6 +119,7 @@ export class EncounterSystem {
       supportValue: params.supportValue ?? 3.5,
       contactDamage: params.contactDamage ?? 16,
       hitFlash: 0,
+      hitBounce: 0,
       burnTimer: 0,
       burnDps: 0,
       slowTimer: 0,
@@ -160,7 +162,7 @@ export class EncounterSystem {
 
     this.waveSpawnTimer -= dt;
     if (this.waveSpawnTimer <= 0) {
-      this.waveSpawnTimer = Math.max(0.95, 2.65 - (tier - 1) * 0.25);
+      this.waveSpawnTimer = Math.max(0.95, (tier <= 2 ? 2.2 : 2.45) - (tier - 1) * 0.22);
       this.spawnWaveGroup(tier, rng);
     }
 
@@ -178,8 +180,8 @@ export class EncounterSystem {
     const roll = rng.next();
 
     if (roll < 0.44) {
-      // 赤人型ロボット兵隊列（Tier 1は爽快に倒せるバランスへ緩和）
-      const count = tier === 1 ? rng.int(3, 5) : rng.int(5, 7);
+      // 赤人型ロボット兵隊列（序盤は爽快に大群を一掃できるバランス）
+      const count = tier === 1 ? rng.int(4, 6) : rng.int(5, 8);
       for (let i = 0; i < count; i++) {
         const offsetX = ((i % 3) - 1) * 0.92 + rng.range(-0.16, 0.16);
         const offsetZ = Math.floor(i / 3) * -1.55;
@@ -187,29 +189,29 @@ export class EncounterSystem {
           kind: 'robot',
           x: Math.max(-4.3, Math.min(4.3, laneCenter + offsetX)),
           z: -56 + offsetZ,
-          vz: 5.8 + (tier - 1) * 0.12,
-          maxHp: Math.round((tier === 1 ? 25 : 36) * hpScale),
+          vz: 8.8 + (tier - 1) * 0.14,
+          maxHp: Math.round((tier === 1 ? 21 : tier === 2 ? 27 : 36) * hpScale),
           scoreValue: 115,
           supportValue: 2.8,
-          contactDamage: 16 + tier * 3,
+          contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
           scale: 1.0,
           attackCooldown: 3.0 + (i % 3) * 0.8,
         });
       }
     } else if (roll < 0.64) {
       // 紫小型クモ群
-      const count = tier === 1 ? rng.int(3, 4) : rng.int(4, 5);
+      const count = tier === 1 ? rng.int(4, 5) : rng.int(5, 6);
       for (let i = 0; i < count; i++) {
         this.spawnEnemy({
           kind: 'spider',
           x: Math.max(-4.3, Math.min(4.3, laneCenter + (i - 2) * 0.78)),
           z: -58 - i * 0.95,
           vx: rng.range(-0.6, 0.6),
-          vz: (tier === 1 ? 7.8 : 9.0) + (tier - 1) * 0.15,
-          maxHp: Math.round((tier === 1 ? 18 : 26) * hpScale),
+          vz: (tier === 1 ? 9.8 : 10.4) + (tier - 1) * 0.15,
+          maxHp: Math.round((tier === 1 ? 15 : tier === 2 ? 20 : 26) * hpScale),
           scoreValue: 135,
           supportValue: 3.0,
-          contactDamage: 14 + tier * 3,
+          contactDamage: tier <= 2 ? 11 + tier * 2 : 14 + tier * 3,
           scale: 0.85,
         });
       }
@@ -224,13 +226,13 @@ export class EncounterSystem {
           y: 1.6,
           z: -56 - i * 2.2,
           vx: startLeft ? 1.2 : -1.2,
-          vz: tier === 1 ? 6.6 : 7.4,
-          maxHp: Math.round((tier === 1 ? 34 : 48) * hpScale),
+          vz: tier === 1 ? 8.6 : 9.2,
+          maxHp: Math.round((tier === 1 ? 30 : tier === 2 ? 38 : 48) * hpScale),
           scoreValue: 165,
           supportValue: 3.5,
-          contactDamage: 16 + tier * 3,
+          contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
           scale: 0.95,
-          attackCooldown: (tier === 1 ? 2.6 : 1.5) + i * 0.7,
+          attackCooldown: (tier === 1 ? 2.8 : 1.7) + i * 0.7,
         });
       }
     } else if (roll < 0.89 || tier === 1) {
@@ -238,23 +240,23 @@ export class EncounterSystem {
       this.spawnEnemy({
         kind: 'barricade',
         x: laneCenter,
-        z: -60,
-        vz: 5.8,
-        maxHp: Math.round((tier === 1 ? 68 : 95) * hpScale),
+        z: -58,
+        vz: 9.2,
+        maxHp: Math.round((tier === 1 ? 58 : tier === 2 ? 78 : 95) * hpScale),
         scoreValue: 185,
         supportValue: 3.0,
-        contactDamage: 22 + tier * 3,
+        contactDamage: tier <= 2 ? 14 : 22 + tier * 3,
         scale: 1.15,
       });
       this.spawnEnemy({
         kind: 'robot',
         x: -laneCenter,
-        z: -62,
-        vz: 6.0,
-        maxHp: Math.round((tier === 1 ? 24 : 40) * hpScale),
+        z: -60,
+        vz: 9.0,
+        maxHp: Math.round((tier === 1 ? 20 : 34) * hpScale),
         scoreValue: 120,
         supportValue: 2.8,
-        contactDamage: 16 + tier * 3,
+        contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
         attackCooldown: 2.8,
       });
     } else {
@@ -263,15 +265,15 @@ export class EncounterSystem {
       this.spawnEnemy({
         kind: isHeavyMech ? 'mech' : 'tank',
         x: laneCenter,
-        z: -60,
-        vz: isHeavyMech ? 4.8 : 5.2,
-        maxHp: Math.round((isHeavyMech ? 260 : 190) * hpScale),
+        z: -58,
+        vz: isHeavyMech ? 8.0 : 8.4,
+        maxHp: Math.round((isHeavyMech ? 240 : 175) * hpScale),
         isElite: true,
         scoreValue: isHeavyMech ? 580 : 450,
         supportValue: isHeavyMech ? 12 : 10,
-        contactDamage: 28 + tier * 4,
+        contactDamage: tier <= 2 ? 20 : 28 + tier * 4,
         scale: isHeavyMech ? 1.55 : 1.35,
-        attackCooldown: 1.4,
+        attackCooldown: tier <= 2 ? 1.9 : 1.4,
       });
     }
   }
@@ -418,6 +420,7 @@ export class EncounterSystem {
     const survivingEnemies: ActiveEnemy[] = [];
     for (const enemy of this.enemies) {
       if (enemy.hitFlash > 0) enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 6);
+      if (enemy.hitBounce > 0) enemy.hitBounce = Math.max(0, enemy.hitBounce - dt * 10);
       if (enemy.burnTimer > 0) {
         enemy.burnTimer = Math.max(0, enemy.burnTimer - dt);
         enemy.hp -= enemy.burnDps * dt;
@@ -447,13 +450,13 @@ export class EncounterSystem {
       if (Math.abs(enemy.x) >= 4.45) enemy.vx *= -1;
       enemy.z += enemy.vz * speedScale * dt;
 
-      // 道中の敵による赤円・赤エリア射撃（限界回避を道中から機能させる）
+      // 道中の敵による赤円・赤エリア射撃（通常ロボは初ボス撃破後の tier >= 4 から解禁）
       const canShoot =
         enemy.kind === 'drone' ||
         enemy.kind === 'tank' ||
         enemy.kind === 'mech' ||
         enemy.kind === 'miniboss' ||
-        (enemy.kind === 'robot' && tier >= 2);
+        (enemy.kind === 'robot' && tier >= 4);
       if (
         canShoot &&
         enemy.z >= -42 &&
@@ -470,8 +473,16 @@ export class EncounterSystem {
             targetX: Math.max(-4.1, Math.min(4.1, playerX)),
             targetZ: 0,
             radius: enemy.isElite ? 1.8 : 1.55,
-            countdown: enemy.isElite ? 1.25 : 1.35,
-            damage: (enemy.isElite ? 22 : tier === 1 ? 12 : 16) + (tier - 1) * 3,
+            countdown: enemy.isElite
+              ? tier <= 2
+                ? 1.75
+                : 1.35
+              : tier <= 2
+                ? 1.9
+                : 1.45,
+            damage:
+              (enemy.isElite ? (tier <= 2 ? 16 : 22) : tier <= 2 ? 9 : 15) +
+              (tier - 1) * 3,
             armorPiercing: tier >= 2 && enemy.isElite,
           });
         }
@@ -584,6 +595,7 @@ export class EncounterSystem {
       z: e.z,
       hpRatio: Math.max(0, Math.min(1, e.hp / e.maxHp)),
       hitFlash: e.hitFlash,
+      hitBounce: e.hitBounce,
       scale: e.scale,
       shielded: e.shielded,
     }));

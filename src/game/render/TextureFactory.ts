@@ -21,6 +21,7 @@ function createCanvas2D(width: number, height: number): {
 export class TextureFactory {
   private gateTextureCache = new Map<string, THREE.CanvasTexture>();
   private staticCache = new Map<string, THREE.CanvasTexture>();
+  private popupCache = new Map<string, THREE.CanvasTexture>();
 
   getRoadTexture(roadColor: string, lineColor: string): THREE.CanvasTexture {
     const key = `road_${roadColor}_${lineColor}`;
@@ -466,10 +467,48 @@ export class TextureFactory {
     return tex;
   }
 
+  getPopupTexture(text: string, color: string): THREE.CanvasTexture {
+    const key = `${text}|${color}`;
+    const existing = this.popupCache.get(key);
+    if (existing) return existing;
+
+    if (this.popupCache.size >= 96) {
+      const oldestKey = this.popupCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.popupCache.get(oldestKey)?.dispose();
+        this.popupCache.delete(oldestKey);
+      }
+    }
+
+    const { canvas, ctx } = createCanvas2D(256, 64);
+    if (ctx) {
+      ctx.clearRect(0, 0, 256, 64);
+      ctx.font = '900 34px "Hiragino Kaku Gothic ProN", "Meiryo", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+      ctx.strokeText(text, 128, 34);
+      ctx.fillStyle = color;
+      ctx.fillText(text, 128, 34);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.popupCache.set(key, tex);
+    return tex;
+  }
+
   dispose(): void {
     for (const tex of this.staticCache.values()) tex.dispose();
     for (const tex of this.gateTextureCache.values()) tex.dispose();
+    for (const tex of this.popupCache.values()) tex.dispose();
     this.staticCache.clear();
     this.gateTextureCache.clear();
+    this.popupCache.clear();
   }
 }
