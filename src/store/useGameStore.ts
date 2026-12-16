@@ -120,6 +120,9 @@ class GameStore {
 
   setModal(modal: ActiveModalType): void {
     this.state = { ...this.state, activeModal: modal };
+    if (modal === null && typeof document !== 'undefined') {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    }
     this.emit();
   }
 

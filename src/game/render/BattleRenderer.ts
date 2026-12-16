@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { STAGES } from '../data/stages';
 import type {
   BossId,
@@ -131,6 +135,8 @@ interface BossVisualBundle {
 
 export class BattleRenderer {
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.5, 220);
   private textures = new TextureFactory();
@@ -260,6 +266,25 @@ export class BattleRenderer {
     this.applyQualityAndResize(this.width, this.height, quality);
 
     this.setupScene();
+    this.setupPostProcessing();
+  }
+
+  private setupPostProcessing(): void {
+    const composer = new EffectComposer(this.renderer);
+    const renderPass = new RenderPass(this.scene, this.camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(this.width, this.height),
+      0.48,
+      0.35,
+      0.78
+    );
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+    this.composer = composer;
+    this.bloomPass = bloomPass;
+    this.applyQualityAndResize(this.width, this.height, this.quality);
   }
 
   applyQualityAndResize(width: number, height: number, quality: QualityPreset): void {
@@ -267,12 +292,21 @@ export class BattleRenderer {
     this.height = Math.max(1, height);
     this.quality = quality;
 
-    const dpr =
-      quality === 'high' ? 1.75 : quality === 'medium' ? 1.25 : 0.85;
+    const deviceDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const dpr = Math.min(
+      deviceDpr,
+      quality === 'high' ? 1.75 : quality === 'medium' ? 1.25 : 0.9
+    );
     this.renderer.setPixelRatio(dpr);
     // Worker内 OffscreenCanvas は style を持たないため第3引数 false 必須
     this.renderer.setSize(this.width, this.height, false);
     this.renderer.shadowMap.enabled = quality !== 'low';
+
+    if (this.composer && this.bloomPass) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(this.width, this.height);
+      this.bloomPass.setSize(this.width, this.height);
+    }
 
     this.camera.aspect = this.width / this.height;
     // モバイル縦長でも両レーンが収まるようにFOVを自動調整（PC=46 / 縦画面=60）
@@ -1320,7 +1354,11 @@ export class BattleRenderer {
     this.updateImpactPillars(dt, snap);
     this.updateFloatingPopups(dt, snap);
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.quality !== 'low' && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private syncDynamicEquipmentMeshes(snap: FrameSnapshot): void {
@@ -1511,7 +1549,8 @@ export class BattleRenderer {
 
           // 左右2本の明るい緑〜シアンの発光境界線
           borderMat.color.set('#2dd4bf');
-          const lineGeo = new THREE.BoxGeometry(0.14, 0.05, h.length);
+          const lineThick = h.width <= 1.8 ? 0.07 : 0.14;
+          const lineGeo = new THREE.BoxGeometry(lineThick, 0.05, h.length);
           const leftBorder = new THREE.Mesh(lineGeo, borderMat);
           leftBorder.position.set(-h.width * 0.5, 0.03, 0);
           const rightBorder = new THREE.Mesh(lineGeo.clone(), borderMat);
@@ -1552,7 +1591,7 @@ export class BattleRenderer {
           fillMesh.rotation.x = -Math.PI / 2;
           group.add(fillMesh);
 
-          const thick = 0.14;
+          const thick = h.width <= 1.8 ? 0.075 : 0.14;
           const topB = new THREE.Mesh(new THREE.BoxGeometry(h.width, 0.04, thick), borderMat);
           topB.position.set(0, 0.025, -h.length * 0.5);
           const botB = new THREE.Mesh(new THREE.BoxGeometry(h.width, 0.04, thick), borderMat);
@@ -1593,7 +1632,13 @@ export class BattleRenderer {
         this.hazardMeshes.set(h.id, bundle);
       }
 
-      bundle.group.position.set(h.x, 0.045, h.z);
+      const posY =
+        h.kind === 'premonition_line'
+          ? 0.062
+          : h.kind === 'safe_lane'
+            ? 0.045
+            : 0.052;
+      bundle.group.position.set(h.x, posY, h.z);
       if (h.kind === 'safe_lane') {
         if (bundle.arrowTex) {
           bundle.arrowTex.offset.y = (snap.time * 2.2) % 1;
@@ -2539,6 +2584,8 @@ export class BattleRenderer {
   }
 
   dispose(): void {
+    this.bloomPass?.dispose();
+    this.composer?.dispose();
     this.textures.dispose();
     this.renderer.dispose();
   }

@@ -149,4 +149,58 @@ describe('BossSystem & UpgradeSystem', () => {
     expect(awakeAt15).toBe(3);
     expect(upgrades.getWeaponAwakeningTier('primary_blue_falcon')).toBe(3);
   });
+
+  it('ボス戦の6分割タクティカルレーン4パターン（絞り込み・2拍交互+黄破線・封鎖・HP50%以下ウェーブ）が動作する', () => {
+    const bossSys = new BossSystem();
+    const dodge = new DodgeSystem();
+    const encounters = new EncounterSystem();
+    const rng = new SeededRandom(101);
+
+    const boss = bossSys.spawnBoss(0, 3);
+    boss.z = -20;
+
+    // パターン0: 安全スロット絞り込み（width=1.48の赤帯4〜5本 + safe_lane 1〜2本）
+    boss.attackTimer = 0.02;
+    bossSys.update(0.05, 0, dodge, encounters, rng);
+    const p0Reds = dodge.hazards.filter((h) => h.kind === 'red_rect');
+    const p0Safes = dodge.hazards.filter((h) => h.kind === 'safe_lane');
+    expect(p0Reds.length).toBeGreaterThanOrEqual(4);
+    expect(p0Reds[0].width).toBeCloseTo(1.48);
+    expect(p0Safes.length).toBeGreaterThanOrEqual(1);
+
+    // パターン1: 交互レーン2拍コンボ（1拍目: 偶数赤 + 奇数緑&黄破線 → 2拍目: 奇数赤）
+    dodge.hazards = [];
+    boss.attackTimer = 0.02;
+    bossSys.update(0.05, 0, dodge, encounters, rng);
+    expect(dodge.hazards.filter((h) => h.kind === 'red_rect')).toHaveLength(3);
+    expect(dodge.hazards.filter((h) => h.kind === 'safe_lane')).toHaveLength(3);
+    expect(dodge.hazards.filter((h) => h.kind === 'premonition_line')).toHaveLength(3);
+    expect(boss.pendingSecondBeat).not.toBeNull();
+
+    // 2拍目発火
+    dodge.hazards = [];
+    bossSys.update(1.55, 0, dodge, encounters, rng);
+    expect(boss.pendingSecondBeat).toBeNull();
+    const beat2Reds = dodge.hazards.filter((h) => h.kind === 'red_rect');
+    expect(beat2Reds).toHaveLength(3);
+    expect(beat2Reds[0].x).toBeGreaterThan(-3.0);
+
+    // パターン2: 中央／両端封鎖
+    dodge.hazards = [];
+    boss.attackTimer = 0.02;
+    bossSys.update(0.05, 0, dodge, encounters, rng);
+    expect(dodge.hazards.filter((h) => h.kind === 'red_rect')).toHaveLength(4);
+    expect(dodge.hazards.filter((h) => h.kind === 'safe_lane')).toHaveLength(2);
+
+    // パターン3: HP50%以下で時間差ウェーブ掃射が解禁
+    dodge.hazards = [];
+    boss.hp = boss.maxHp * 0.4;
+    boss.attackTimer = 0.02;
+    bossSys.update(0.05, 0, dodge, encounters, rng);
+    expect(dodge.hazards.filter((h) => h.kind === 'red_rect')).toHaveLength(1);
+    expect(boss.pendingWaveStrikes).toHaveLength(4);
+    bossSys.update(0.95, 0, dodge, encounters, rng);
+    expect(boss.pendingWaveStrikes).toHaveLength(0);
+    expect(dodge.hazards.filter((h) => h.kind === 'red_rect').length).toBeGreaterThanOrEqual(4);
+  });
 });

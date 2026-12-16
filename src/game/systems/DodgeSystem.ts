@@ -1,5 +1,13 @@
 import type { HazardSnapshotItem, LaneSide } from '../data/types';
 
+export const TACTICAL_LANE_COUNT = 6;
+export const TACTICAL_LANE_WIDTH = 1.55;
+export const TACTICAL_RED_WIDTH = 1.48;
+
+export function getTacticalLaneX(laneIndex: number): number {
+  return -3.875 + laneIndex * TACTICAL_LANE_WIDTH;
+}
+
 export interface ActiveHazard {
   id: number;
   kind: 'red_rect' | 'red_circle' | 'safe_lane' | 'premonition_line' | 'ultimate';
@@ -130,6 +138,34 @@ export class DodgeSystem {
     return id;
   }
 
+  spawnSafeLane(params: {
+    x: number;
+    z?: number;
+    width: number;
+    length: number;
+    countdown: number;
+    side?: LaneSide;
+  }): number {
+    const id = this.nextHazardId++;
+    this.hazards.push({
+      id,
+      kind: 'safe_lane',
+      x: params.x,
+      z: params.z ?? 0,
+      width: params.width,
+      length: params.length,
+      damage: 0,
+      countdown: params.countdown,
+      maxCountdown: params.countdown,
+      armorPiercing: false,
+      isUltimate: false,
+      playerWasInside: false,
+      justDodgeChecked: false,
+      side: params.side ?? (params.x < 0 ? 'left' : 'right'),
+    });
+    return id;
+  }
+
   spawnPremonitionLine(x: number, width: number, duration: number): void {
     const id = this.nextHazardId++;
     this.hazards.push({
@@ -138,7 +174,7 @@ export class DodgeSystem {
       x,
       z: 0,
       width,
-      length: 30,
+      length: 14,
       damage: 0,
       countdown: duration,
       maxCountdown: duration,
@@ -150,6 +186,20 @@ export class DodgeSystem {
   }
 
   getEscapeDirection(playerX: number, h: ActiveHazard): -1 | 1 {
+    let nearestSafeX: number | null = null;
+    let bestDist = Infinity;
+    for (const s of this.hazards) {
+      if (s.kind !== 'safe_lane' || s.countdown <= 0) continue;
+      const d = Math.abs(s.x - playerX);
+      if (d < bestDist) {
+        bestDist = d;
+        nearestSafeX = s.x;
+      }
+    }
+    if (nearestSafeX !== null) {
+      return nearestSafeX >= playerX ? 1 : -1;
+    }
+
     if ((h.kind === 'red_rect' || h.kind === 'ultimate') && Math.abs(h.x) >= 0.8 && h.width >= 3.0) {
       return h.x > 0 ? -1 : 1;
     }
@@ -221,8 +271,8 @@ export class DodgeSystem {
         if (inside) {
           h.playerWasInside = true;
           const dir = this.getEscapeDirection(playerX, h);
-          const dirLabel = dir > 0 ? '右へ回避 →' : '← 左へ回避';
-          result.safeGuideText = `${h.isUltimate ? '必殺技予告' : '危険エリア'} ${Math.max(0, h.countdown).toFixed(1)}秒 ${dirLabel}`;
+          const dirLabel = dir > 0 ? '右へ →' : '← 左へ';
+          result.safeGuideText = `${h.isUltimate ? '必殺予告' : '危険'} ${Math.max(0, h.countdown).toFixed(1)}s ${dirLabel}`;
         } else if (
           h.playerWasInside &&
           !h.justDodgeChecked &&

@@ -3,6 +3,7 @@ export interface InputCallbacks {
   onPauseToggle: () => void;
   onCardKeySelect: (index: 0 | 1 | 2) => void;
   onFirstGesture: () => void;
+  isPlaying?: () => boolean;
 }
 
 export class InputManager {
@@ -33,9 +34,16 @@ export class InputManager {
         return;
       }
 
-      if (e.code === 'Space') {
-        e.preventDefault();
-        this.callbacks.onSupportTrigger();
+      const isSpace = e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar';
+      if (isSpace) {
+        if (!this.callbacks.isPlaying || this.callbacks.isPlaying()) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof document !== 'undefined') {
+            (document.activeElement as HTMLElement | null)?.blur?.();
+          }
+          this.callbacks.onSupportTrigger();
+        }
         return;
       }
       if (e.code === 'Escape') {
@@ -105,7 +113,7 @@ export class InputManager {
       this.activePointerId = null;
     };
 
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('keyup', handleKeyUp);
     element.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('pointermove', handlePointerMove);
@@ -113,7 +121,7 @@ export class InputManager {
     window.addEventListener('pointercancel', handlePointerUp);
 
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('keyup', handleKeyUp);
       element.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('pointermove', handlePointerMove);

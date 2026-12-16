@@ -6,7 +6,12 @@ import type {
   LaneSide,
 } from '../data/types';
 import { SeededRandom } from '../engine/Random';
-import { DodgeSystem } from './DodgeSystem';
+import {
+  DodgeSystem,
+  TACTICAL_LANE_COUNT,
+  TACTICAL_RED_WIDTH,
+  getTacticalLaneX,
+} from './DodgeSystem';
 import { EncounterSystem } from './EncounterSystem';
 
 export interface ActiveBossPart {
@@ -45,6 +50,19 @@ export interface ActiveBoss {
   ultimateCooldown: number;
   premonitionTimer: number;
   movePhase: number;
+  patternIndex: number;
+  pendingSecondBeat: {
+    lanes: number[];
+    timer: number;
+    damage: number;
+    armorPiercing: boolean;
+  } | null;
+  pendingWaveStrikes: Array<{
+    lane: number;
+    delay: number;
+    damage: number;
+    armorPiercing: boolean;
+  }>;
 }
 
 export interface BossUpdateOutcome {
@@ -103,6 +121,9 @@ export class BossSystem {
       ultimateCooldown: 8.5,
       premonitionTimer: 4.0,
       movePhase: 0,
+      patternIndex: 0,
+      pendingSecondBeat: null,
+      pendingWaveStrikes: [],
     };
     return this.activeBoss;
   }
@@ -300,68 +321,226 @@ export class BossSystem {
       outcome.guideText = 'ファントム分身出現! 優先撃破で反撃チャンス!';
     }
 
-    // 先兆ギミック（次拍予告・黄色破線枠 ＋ 緑安全ライン誘導）
-    if (boss.tier >= 2 && boss.z >= -21) {
-      boss.premonitionTimer -= dt;
-      if (boss.premonitionTimer <= 0) {
-        boss.premonitionTimer = 6.5;
-        const attackLeft = rng.next() < 0.5;
-        dodgeSystem.spawnPremonitionLine(attackLeft ? -2.35 : 2.35, 4.4, 2.0);
-        dodgeSystem.spawnRectHazard({
-          x: attackLeft ? -2.35 : 2.35,
-          z: 0,
-          width: 4.4,
-          length: 14,
-          damage: 30 + boss.tier * 3,
-          countdown: 2.0,
-          armorPiercing: true,
-        });
+    // 交互レーン2拍コンボの2拍目発動
+    if (boss.pendingSecondBeat) {
+      boss.pendingSecondBeat.timer -= dt;
+      if (boss.pendingSecondBeat.timer <= 0) {
+        const beat = boss.pendingSecondBeat;
+        boss.pendingSecondBeat = null;
+        const beatSet = new Set(beat.lanes);
+        for (let lane = 0; lane < TACTICAL_LANE_COUNT; lane++) {
+          const x = getTacticalLaneX(lane);
+          if (beatSet.has(lane)) {
+            dodgeSystem.spawnRectHazard({
+              x,
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              damage: beat.damage,
+              countdown: 1.35,
+              armorPiercing: beat.armorPiercing,
+              withSafeLane: false,
+            });
+          } else {
+            dodgeSystem.spawnSafeLane({
+              x,
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              countdown: 1.35,
+            });
+          }
+        }
       }
     }
 
-    // 第15段以降の必殺技（3.35秒予告・防御無効化不可・安全地帯回避必須）
+    // 時間差ウェーブ掃射の順次着火
+    if (boss.pendingWaveStrikes.length > 0) {
+      const nextWaves: typeof boss.pendingWaveStrikes = [];
+      for (const w of boss.pendingWaveStrikes) {
+        w.delay -= dt;
+        if (w.delay <= 0) {
+          dodgeSystem.spawnRectHazard({
+            x: getTacticalLaneX(w.lane),
+            z: 0,
+            width: TACTICAL_RED_WIDTH,
+            length: 14,
+            damage: w.damage,
+            countdown: 1.25,
+            armorPiercing: w.armorPiercing,
+            withSafeLane: false,
+          });
+        } else {
+          nextWaves.push(w);
+        }
+      }
+      boss.pendingWaveStrikes = nextWaves;
+    }
+
+    // 第15段以降の必殺技（6分割中5レーン赤帯＋1レーン緑安全地帯・3.35秒予告）
     if (boss.tier >= 15) {
       boss.ultimateCooldown -= dt;
       if (boss.ultimateCooldown <= 0) {
         boss.ultimateCooldown = 14.0;
-        const safeRight = rng.next() < 0.5;
-        dodgeSystem.spawnRectHazard({
-          x: safeRight ? -1.4 : 1.4,
+        const safeLane = rng.int(0, TACTICAL_LANE_COUNT - 1);
+        dodgeSystem.spawnSafeLane({
+          x: getTacticalLaneX(safeLane),
           z: 0,
-          width: 6.4,
+          width: TACTICAL_RED_WIDTH,
           length: 16,
-          damage: 9999,
           countdown: 3.35,
-          armorPiercing: true,
-          isUltimate: true,
         });
-        outcome.guideText = 'ボス必殺技予告(3.35秒)! 緑の安全レーンへ即退避!';
+        for (let lane = 0; lane < TACTICAL_LANE_COUNT; lane++) {
+          if (lane === safeLane) continue;
+          dodgeSystem.spawnRectHazard({
+            x: getTacticalLaneX(lane),
+            z: 0,
+            width: TACTICAL_RED_WIDTH,
+            length: 16,
+            damage: 9999,
+            countdown: 3.35,
+            armorPiercing: true,
+            isUltimate: true,
+            withSafeLane: false,
+          });
+        }
+        outcome.guideText = '必殺予告 3.3s 緑レーンへ!';
       }
     }
 
-    // 通常赤エリア攻撃（レーン掃射 ＋ プレイヤー狙い赤円攻撃を交互に発射）
+    // 6分割タクティカルレーン攻撃ローテーション
     boss.attackTimer -= dt;
     if (boss.attackTimer <= 0 && boss.z >= -21) {
-      boss.attackTimer = Math.max(1.25, 2.1 - boss.tier * 0.07);
-      if (rng.next() < 0.5) {
-        const laneX = rng.next() < 0.5 ? -2.35 : 2.35;
-        dodgeSystem.spawnRectHazard({
-          x: laneX,
-          z: 0,
-          width: 4.4,
-          length: 12,
-          damage: 26 + boss.tier * 4,
-          countdown: 1.45,
-          armorPiercing: boss.tier >= 2,
-        });
+      boss.attackTimer = Math.max(1.85, 2.55 - boss.tier * 0.06);
+      const hpLow = boss.hp <= boss.maxHp * 0.5;
+      const patternCount = hpLow ? 4 : 3;
+      const pattern = boss.patternIndex % patternCount;
+      boss.patternIndex += 1;
+
+      const dmg = 26 + boss.tier * 4;
+      const ap = boss.tier >= 2;
+
+      if (pattern === 0) {
+        // 1. 安全スロット絞り込み（4〜5レーン赤帯＋1〜2レーン緑安全）
+        const safeCount = boss.tier >= 3 && rng.next() < 0.65 ? 1 : 2;
+        const safeSet = new Set<number>();
+        while (safeSet.size < safeCount) {
+          safeSet.add(rng.int(0, TACTICAL_LANE_COUNT - 1));
+        }
+        for (let lane = 0; lane < TACTICAL_LANE_COUNT; lane++) {
+          const x = getTacticalLaneX(lane);
+          if (safeSet.has(lane)) {
+            dodgeSystem.spawnSafeLane({
+              x,
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              countdown: 1.55,
+            });
+          } else {
+            dodgeSystem.spawnRectHazard({
+              x,
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              damage: dmg,
+              countdown: 1.55,
+              armorPiercing: ap,
+              withSafeLane: false,
+            });
+          }
+        }
+      } else if (pattern === 1) {
+        // 2. 交互レーン2拍コンボ（1拍目偶数赤・奇数緑+黄破線予告 → 2拍目奇数赤）
+        for (let lane = 0; lane < TACTICAL_LANE_COUNT; lane++) {
+          const x = getTacticalLaneX(lane);
+          if (lane % 2 === 0) {
+            dodgeSystem.spawnRectHazard({
+              x,
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              damage: dmg,
+              countdown: 1.45,
+              armorPiercing: ap,
+              withSafeLane: false,
+            });
+          } else {
+            dodgeSystem.spawnSafeLane({
+              x,
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              countdown: 1.45,
+            });
+            dodgeSystem.spawnPremonitionLine(x, TACTICAL_RED_WIDTH, 1.45);
+          }
+        }
+        boss.pendingSecondBeat = {
+          lanes: [1, 3, 5],
+          timer: 1.48,
+          damage: dmg,
+          armorPiercing: ap,
+        };
+      } else if (pattern === 2) {
+        // 3. 中央封鎖 / 両端封鎖
+        const blockCenter = rng.next() < 0.5;
+        const safeSet = blockCenter ? new Set([0, 5]) : new Set([2, 3]);
+        for (let lane = 0; lane < TACTICAL_LANE_COUNT; lane++) {
+          const x = getTacticalLaneX(lane);
+          if (safeSet.has(lane)) {
+            dodgeSystem.spawnSafeLane({
+              x,
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              countdown: 1.5,
+            });
+          } else {
+            dodgeSystem.spawnRectHazard({
+              x,
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              damage: dmg,
+              countdown: 1.5,
+              armorPiercing: ap,
+              withSafeLane: false,
+            });
+          }
+        }
       } else {
-        dodgeSystem.spawnCircleHazard({
-          x: Math.max(-4.0, Math.min(4.0, playerX)),
+        // 4. 時間差ウェーブ掃射（HP50%以下：0.22秒ずつズラして掃射）
+        const leftToRight = rng.next() < 0.5;
+        const safeLane = leftToRight ? 5 : 0;
+        const order = leftToRight ? [0, 1, 2, 3, 4] : [5, 4, 3, 2, 1];
+        dodgeSystem.spawnSafeLane({
+          x: getTacticalLaneX(safeLane),
           z: 0,
-          radius: 1.8,
-          damage: 26 + boss.tier * 3,
-          countdown: 1.25,
-          armorPiercing: boss.tier >= 2,
+          width: TACTICAL_RED_WIDTH,
+          length: 14,
+          countdown: 1.25 + 4 * 0.22,
+        });
+        order.forEach((lane, idx) => {
+          if (idx === 0) {
+            dodgeSystem.spawnRectHazard({
+              x: getTacticalLaneX(lane),
+              z: 0,
+              width: TACTICAL_RED_WIDTH,
+              length: 14,
+              damage: dmg,
+              countdown: 1.25,
+              armorPiercing: ap,
+              withSafeLane: false,
+            });
+          } else {
+            boss.pendingWaveStrikes.push({
+              lane,
+              delay: idx * 0.22,
+              damage: dmg,
+              armorPiercing: ap,
+            });
+          }
         });
       }
     }

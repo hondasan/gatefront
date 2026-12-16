@@ -1,6 +1,7 @@
-import { Pause, Plane, Shield, Volume2, VolumeX } from 'lucide-react';
+import { AlertTriangle, Flame, Pause, Plane, Shield, Volume2, VolumeX, Zap } from 'lucide-react';
 import { gameEngine } from '../game/engine/GameEngine';
 import { gameStore, useGameStore } from '../store/useGameStore';
+import { CaptainAvatarIcon, EquipmentIcon } from './EquipmentIcons';
 
 export function GameHUD() {
   const hud = useGameStore((s) => s.hud);
@@ -8,6 +9,40 @@ export function GameHUD() {
 
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const supportReady = hud.supportCharge >= 100 && hud.supportCooldownRemaining <= 0;
+  const primaryLevel =
+    hud.equippedSummary.find((e) => e.id === hud.primaryWeaponId)?.level ?? 1;
+
+  // 単一コールアウト枠の優先度決定：危険回避 > レーン危機 > ボス・進化・FEVER > 途中遭遇・レーン警戒
+  const activeCallout: {
+    text: string;
+    tone: 'warning' | 'overdrive' | 'gold' | 'safe' | 'info';
+  } | null = (() => {
+    if (hud.centerAlert && hud.centerAlert.tone === 'warning') {
+      return { text: hud.centerAlert.text, tone: 'warning' };
+    }
+    if (hud.leftCrisisRemaining !== null) {
+      return {
+        text: `← 左レーン危機 ${hud.leftCrisisRemaining.toFixed(1)}s`,
+        tone: 'warning',
+      };
+    }
+    if (hud.rightCrisisRemaining !== null) {
+      return {
+        text: `右レーン危機 ${hud.rightCrisisRemaining.toFixed(1)}s →`,
+        tone: 'warning',
+      };
+    }
+    if (hud.centerAlert) {
+      return { text: hud.centerAlert.text, tone: hud.centerAlert.tone };
+    }
+    if (hud.activeEncounterText) {
+      return { text: hud.activeEncounterText, tone: 'gold' };
+    }
+    if (hud.laneWarningText) {
+      return { text: hud.laneWarningText, tone: 'warning' };
+    }
+    return null;
+  })();
 
   const toggleMute = () => {
     gameStore.updateSettings({ muted: !save.profile.settings.muted });
@@ -31,20 +66,20 @@ export function GameHUD() {
         />
       )}
       {hud.feverActive && (
-        <>
-          <div className="pointer-events-none fixed inset-0 z-0 animate-pulse border-4 border-amber-400/75 shadow-[inset_0_0_55px_rgba(250,204,21,0.45)]" />
-          <div className="pointer-events-none fixed left-1/2 top-20 z-20 -translate-x-1/2 animate-bounce whitespace-nowrap rounded-full border-2 border-amber-300 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-4 py-0.5 text-xs font-black tracking-wider text-slate-950 shadow-[0_0_24px_rgba(250,204,21,0.9)] sm:top-24 sm:text-sm">
-            FEVER TIME!! {hud.feverRemaining.toFixed(1)}s · スコア2倍
-          </div>
-        </>
+        <div className="pointer-events-none fixed inset-0 z-0 animate-pulse border-4 border-amber-400/75 shadow-[inset_0_0_55px_rgba(250,204,21,0.45)]" />
       )}
       {/* 上段エリア: モバイルは2段（上段左右: HP/スコア、下段中央: ステージ/ボス）、PC(md以上)は1行3列 */}
       <div className="grid grid-cols-2 items-start gap-1.5 md:flex md:items-start md:justify-between md:gap-2">
-        {/* 左上: HP・部隊・装甲7マス・階級進捗・コンボ */}
+        {/* 左上: SD隊長SVGアイコン＋HP・兵士数・装甲7マス・コンボ */}
         <div className="order-1 flex flex-col gap-1">
           <div className="hud-panel hud-cut-tr flex items-center gap-2 px-2 py-1.5 sm:min-w-[235px] sm:px-2.5 sm:py-2">
-            <div className="flex h-8 min-w-[2rem] shrink-0 items-center justify-center rounded-md border border-sky-400/60 bg-gradient-to-b from-blue-600 to-slate-900 px-1.5 text-xs font-black text-amber-300 shadow sm:h-10 sm:min-w-[2.5rem] sm:text-sm">
-              {hud.soldiersCount > 0 ? hud.soldiersCount : 'YOU'}
+            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-sky-400/60 bg-gradient-to-b from-slate-800 to-slate-950 shadow sm:h-11 sm:w-11">
+              <CaptainAvatarIcon className="h-8 w-8 sm:h-10 sm:w-10" />
+              {hud.soldiersCount > 0 && (
+                <span className="absolute -bottom-1 -right-1 rounded border border-amber-300/80 bg-slate-950 px-1 text-[9px] font-black leading-tight text-amber-300 shadow">
+                  ×{hud.soldiersCount}
+                </span>
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <div className="relative h-3.5 w-full overflow-hidden rounded-sm border border-emerald-400/50 bg-slate-950/90 sm:h-4">
@@ -246,7 +281,10 @@ export function GameHUD() {
             </div>
             <button
               type="button"
-              onClick={toggleMute}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                toggleMute();
+              }}
               className="pointer-events-auto hud-panel rounded-lg p-1.5 text-sky-100 hover:border-sky-300 sm:p-2"
               aria-label="音量"
             >
@@ -258,7 +296,10 @@ export function GameHUD() {
             </button>
             <button
               type="button"
-              onClick={() => gameEngine.pauseGame()}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                gameEngine.pauseGame();
+              }}
               className="pointer-events-auto hud-panel rounded-lg p-1.5 text-sky-100 hover:border-sky-300 sm:p-2"
               aria-label="一時停止"
             >
@@ -289,31 +330,14 @@ export function GameHUD() {
         </div>
       </div>
 
-      {/* 中央通知・危機警告・途中遭遇（優先度制御で最大1件表示） */}
-      <div className="my-auto flex flex-col items-center gap-1.5">
-        {hud.leftCrisisRemaining !== null || hud.rightCrisisRemaining !== null ? (
-          <div className="rounded border border-rose-400 bg-rose-950/90 px-4 py-1.5 text-center text-xs font-black text-rose-200 shadow-lg">
-            {hud.leftCrisisRemaining !== null &&
-              `左レーン危機! 残り ${hud.leftCrisisRemaining.toFixed(1)}秒 (左滞在1秒 / 3体撃破で危機解除)`}
-            {hud.rightCrisisRemaining !== null &&
-              `右レーン危機! 残り ${hud.rightCrisisRemaining.toFixed(1)}秒 (右滞在1秒 / 3体撃破で危機解除)`}
-          </div>
-        ) : hud.activeEncounterText ? (
-          <div className="rounded border border-amber-300 bg-slate-950/85 px-4 py-1 text-xs font-black text-amber-300">
-            {hud.activeEncounterText}
-          </div>
-        ) : null}
-      </div>
-
-      {/* 下段エリア */}
-      <div className="flex flex-col gap-1.5">
-        {/* ゲート獲得プレビュー帯 */}
+      {/* 中央エリア: ゲート獲得プレビュー（極小） */}
+      <div className="my-auto flex flex-col items-center">
         {hud.gatePreview && (
           <div
-            className={`mx-auto flex items-center gap-2 rounded border px-3 py-1 text-xs font-black shadow-lg ${
+            className={`flex items-center gap-1.5 rounded border px-2.5 py-0.5 text-[11px] font-black shadow ${
               hud.gatePreview.positive
-                ? 'border-sky-300/70 bg-slate-950/85 text-sky-200'
-                : 'border-rose-400/70 bg-rose-950/85 text-rose-200'
+                ? 'border-sky-300/70 bg-slate-950/80 text-sky-200'
+                : 'border-rose-400/70 bg-rose-950/80 text-rose-200'
             }`}
           >
             <span className="text-slate-300">{hud.gatePreview.label}</span>
@@ -324,79 +348,92 @@ export function GameHUD() {
             </span>
           </div>
         )}
+      </div>
 
-        {/* 中央下バナー（centerAlert 優先、なければレーン警告） */}
-        {hud.centerAlert ? (
+      {/* 下段エリア */}
+      <div className="flex flex-col gap-1.5">
+        {/* 単一コールアウトバナー（最大1枠・アイコン＋短縮テキスト） */}
+        {activeCallout && (
           <div
-            className={`mx-auto flex items-center gap-3 border-x-4 px-5 py-1.5 text-center shadow-lg ${
-              hud.centerAlert.tone === 'warning'
-                ? 'border-rose-400 bg-rose-950/90'
-                : 'border-amber-400 bg-slate-950/85'
+            className={`mx-auto flex items-center gap-2 border-x-4 px-4 py-1 text-center shadow-lg ${
+              activeCallout.tone === 'warning'
+                ? 'border-rose-400 bg-rose-950/90 text-rose-100'
+                : activeCallout.tone === 'overdrive'
+                  ? 'border-cyan-400 bg-slate-950/85 text-cyan-300'
+                  : activeCallout.tone === 'gold'
+                    ? 'border-amber-400 bg-slate-950/85 text-amber-300'
+                    : 'border-emerald-400 bg-slate-950/85 text-emerald-300'
             }`}
           >
-            <div>
-              <div
-                className={`text-xs font-black tracking-wide sm:text-sm ${
-                  hud.centerAlert.tone === 'warning'
-                    ? 'text-rose-200'
-                    : hud.centerAlert.tone === 'overdrive'
-                      ? 'text-cyan-300'
-                      : hud.centerAlert.tone === 'gold'
-                        ? 'text-amber-300'
-                        : 'text-emerald-300'
-                }`}
-              >
-                {hud.centerAlert.text}
-              </div>
-              {hud.centerAlert.subText && (
-                <div className="text-[10px] font-bold text-slate-200">
-                  {hud.centerAlert.subText}
-                </div>
-              )}
-            </div>
+            {activeCallout.tone === 'warning' ? (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-300 sm:h-4 sm:w-4" />
+            ) : activeCallout.tone === 'overdrive' ? (
+              <Zap className="h-3.5 w-3.5 shrink-0 text-cyan-300 sm:h-4 sm:w-4" />
+            ) : (
+              <Flame className="h-3.5 w-3.5 shrink-0 text-amber-300 sm:h-4 sm:w-4" />
+            )}
+            <span className="whitespace-nowrap text-xs font-black tracking-wide sm:text-sm">
+              {activeCallout.text}
+            </span>
           </div>
-        ) : hud.laneWarningText &&
-          hud.leftCrisisRemaining === null &&
-          hud.rightCrisisRemaining === null ? (
-          <div className="mx-auto rounded border border-orange-400/60 bg-orange-950/85 px-3.5 py-1 text-[11px] font-black text-orange-200">
-            {hud.laneWarningText}
-          </div>
-        ) : null}
+        )}
 
         <div className="flex items-end justify-between gap-2">
-          {/* 左下: 所持装備・ミニカード・連携タグ */}
-          <div className="flex max-w-[68%] flex-col gap-1">
+          {/* 左下: コンパクトSVG装備アイコンカード＋連携タグ */}
+          <div className="flex max-w-[70%] flex-col gap-1">
             {hud.activeSynergies.length > 0 && (
               <div className="flex flex-wrap gap-1">
-                {hud.activeSynergies.map((syn) => (
+                {hud.activeSynergies.slice(0, 3).map((syn) => (
                   <span
                     key={syn.id}
-                    className="rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black text-amber-200"
+                    className="rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200"
                   >
-                    連携:{syn.name}
+                    {syn.name}
                   </span>
                 ))}
               </div>
             )}
 
             <div className="flex flex-wrap items-end gap-1.5">
-              <div className="hud-panel border-t-2 border-t-amber-400 px-2.5 py-1.5 sm:px-3">
-                <div className="text-xs font-black text-white">{hud.primaryWeaponName}</div>
-                <div className="text-[10px] font-bold text-amber-300 sm:text-[11px]">
-                  ×{hud.bulletsPerShot} {hud.bulletSummary}
-                </div>
+              {/* 主武器サイバーアイコンカード */}
+              <div
+                title={`${hud.primaryWeaponName} Lv.${primaryLevel} (×${hud.bulletsPerShot} ${hud.bulletSummary})`}
+                className="hud-panel relative flex h-12 w-14 flex-col items-center justify-center rounded border-t-2 border-t-amber-400 p-1 sm:h-14 sm:w-16"
+              >
+                <EquipmentIcon
+                  equipmentId={hud.primaryWeaponId}
+                  category="primary"
+                  className="h-7 w-7 sm:h-8 sm:w-8"
+                />
+                <span className="max-w-full truncate text-[8px] font-bold leading-none text-slate-300">
+                  {hud.primaryWeaponName.slice(0, 6)}
+                </span>
+                <span className="absolute top-0.5 right-1 font-mono text-[8px] font-black text-sky-300">
+                  Lv.{primaryLevel}
+                </span>
+                <span className="absolute top-0.5 left-1 font-mono text-[9px] font-black text-amber-300">
+                  ×{hud.bulletsPerShot}
+                </span>
               </div>
 
+              {/* その他所持装備アイコンカード（最大5枠） */}
               {hud.equippedSummary
                 .filter((e) => e.id !== hud.primaryWeaponId)
-                .slice(0, 4)
+                .slice(0, 5)
                 .map((eq) => (
                   <div
                     key={eq.id}
-                    className="hud-panel rounded px-2 py-1 text-[10px] font-bold text-sky-200"
+                    title={`${eq.name} Lv.${eq.level}`}
+                    className="hud-panel relative flex h-11 w-11 items-center justify-center rounded border border-sky-400/35 p-1 sm:h-12 sm:w-12"
                   >
-                    <div>{eq.name}</div>
-                    <div className="text-[9px] text-amber-300">Lv.{eq.level}</div>
+                    <EquipmentIcon
+                      equipmentId={eq.id}
+                      category={eq.category}
+                      className="h-7 w-7 sm:h-8 sm:w-8"
+                    />
+                    <span className="absolute right-0.5 bottom-0 rounded bg-slate-950/90 px-1 font-mono text-[8px] font-black text-amber-300">
+                      Lv.{eq.level}
+                    </span>
                   </div>
                 ))}
             </div>
@@ -405,7 +442,10 @@ export function GameHUD() {
           {/* 右下: 円形火力支援ボタン（100%で黄金発光） */}
           <button
             type="button"
-            onClick={() => gameEngine.triggerManualSupport()}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              gameEngine.triggerManualSupport();
+            }}
             disabled={!supportReady}
             className={`pointer-events-auto relative flex h-20 w-20 shrink-0 flex-col items-center justify-center rounded-full border-4 transition sm:h-24 sm:w-24 ${
               supportReady

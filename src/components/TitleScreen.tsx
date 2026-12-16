@@ -189,7 +189,10 @@ export function TitleScreen() {
 
             <button
               type="button"
-              onClick={() => gameEngine.startNewRun()}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                gameEngine.startNewRun();
+              }}
               className="btn-chamfer btn-shimmer relative -mt-2 flex w-full items-center justify-center gap-2 border-b-4 border-orange-600 bg-gradient-to-r from-amber-300 via-yellow-400 to-orange-400 px-6 py-3 text-lg font-black text-slate-950 shadow-[0_8px_28px_rgba(251,191,36,0.45)] transition hover:brightness-105 active:translate-y-0.5 sm:py-3.5"
             >
               <span>ゲーム開始</span>
@@ -199,7 +202,10 @@ export function TitleScreen() {
             {hasSnapshot && save.activeRunSnapshot && (
               <button
                 type="button"
-                onClick={() => gameEngine.resumeFromSnapshot(save.activeRunSnapshot!)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  gameEngine.resumeFromSnapshot(save.activeRunSnapshot!);
+                }}
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-400/70 bg-emerald-950/85 px-4 py-2 text-xs font-black text-emerald-100 shadow transition hover:bg-emerald-900/90"
               >
                 <RotateCcw className="h-3.5 w-3.5" />

@@ -160,6 +160,7 @@ export class GameEngine {
           this.audio.setBgmScene('title');
         }
       },
+      isPlaying: () => this.screenMode === 'playing',
     });
 
     this.loop = new GameLoop(
@@ -190,7 +191,14 @@ export class GameEngine {
     this.audio.setBgmEnabled(settings.bgmEnabled ?? true);
   }
 
+  private blurActiveElement(): void {
+    if (typeof document !== 'undefined') {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    }
+  }
+
   startNewRun(): void {
+    this.blurActiveElement();
     this.audio.unlock();
     this.audio.playClick();
     const save = gameStore.getSnapshot().save;
@@ -270,17 +278,19 @@ export class GameEngine {
       this.distance = 746;
       this.combatSystem.addSoldiers(12);
       this.bonusDamagePct += 180;
+      this.supportCharge = 100;
     }
 
     this.transitionTimer = 0;
     this.screenMode = 'transition';
     gameStore.setModal(null);
     this.audio.setBgmScene('battle');
-    this.showAlert('アズール港湾ハイウェイへ出撃!', 'info', '左右移動でゲートや赤ゲートを狙え');
+    this.showAlert('出撃!', 'info');
     this.emitHud();
   }
 
   resumeFromSnapshot(snapshot: ActiveRunSnapshot): void {
+    this.blurActiveElement();
     this.audio.unlock();
     this.audio.playClick();
     this.rng = new SeededRandom(snapshot.rngSeed);
@@ -362,7 +372,7 @@ export class GameEngine {
     this.screenMode = 'playing';
     gameStore.setModal(null);
     this.audio.setBgmScene('battle');
-    this.showAlert('戦闘記録から復帰!', 'info');
+    this.showAlert('戦闘復帰', 'info');
     this.emitHud();
   }
 
@@ -376,6 +386,7 @@ export class GameEngine {
 
   resumeGame(): void {
     if (this.screenMode !== 'paused') return;
+    this.blurActiveElement();
     this.screenMode = 'playing';
     this.audio.setPaused(false);
     this.audio.playClick();
@@ -438,7 +449,7 @@ export class GameEngine {
       this.score += Math.round(k.score * this.bonusScoreMul);
       this.defenseSystem.recordEnemyKill(k.side, k.isElite);
     }
-    this.showAlert('火力支援爆撃 発動!', 'gold');
+    this.showAlert('火力支援 爆撃!', 'gold');
     this.emitHud();
   }
 
@@ -466,7 +477,7 @@ export class GameEngine {
     if (eff.grantEquipmentId) {
       const res = this.upgradeSystem.grantEquipment(eff.grantEquipmentId);
       for (const syn of res.newlyActivatedSynergies) {
-        this.showAlert(`自動連携発動: ${syn.name}`, 'gold', syn.description);
+        this.showAlert(`連携: ${syn.name}`, 'gold');
       }
       this.handleEquipmentAwakening(eff.grantEquipmentId, res.awakeningTier);
       this.syncUnlockedEquipment();
@@ -522,9 +533,10 @@ export class GameEngine {
 
     this.chestChoices = [];
     this.screenMode = 'playing';
+    this.blurActiveElement();
     this.audio.setBgmScene('battle');
     gameStore.setChestModal([], 0);
-    this.showAlert('報酬区間: 装備ゲート連続展開!', 'gold', '副武器・召喚・装甲・特殊弾から選択せよ', 2);
+    this.showAlert('報酬装備ゲート出現!', 'gold', undefined, 2);
     this.emitHud();
   }
 
@@ -698,7 +710,7 @@ export class GameEngine {
       const boss = this.bossSystem.spawnBoss(this.bossKills, this.tier);
       this.audio.setBgmScene('boss');
       this.audio.playAlert();
-      this.showAlert(`BOSS 接近: ${boss.def.name}`, 'warning', boss.def.title, 2);
+      this.showAlert(`BOSS: ${boss.def.name}`, 'warning', undefined, 2);
     }
 
     // 敵・途中遭遇スポーン＆更新
@@ -714,7 +726,7 @@ export class GameEngine {
       if (crisisNow) {
         this.audio.playAlert();
         this.showAlert(
-          `${leak.side === 'left' ? '左レーン' : '右レーン'}防衛危機! 4.5秒以内に危機解除せよ`,
+          leak.side === 'left' ? '← 左レーン危機!' : '右レーン危機! →',
           'warning',
           undefined,
           3
@@ -760,11 +772,11 @@ export class GameEngine {
     }
     if (encOutcome.challengeCompletedBonus > 0) {
       this.score += Math.round(encOutcome.challengeCompletedBonus * this.bonusScoreMul);
-      this.showAlert('ミニチャレンジ達成!', 'gold', `+${encOutcome.challengeCompletedBonus} PTS`);
+      this.showAlert(`チャレンジ +${encOutcome.challengeCompletedBonus}`, 'gold');
     }
     if (encOutcome.minibossShieldBroken) {
       this.audio.playBossBreak();
-      this.showAlert('中ボス シールド破壊!', 'gold');
+      this.showAlert('シールド破壊!', 'gold');
     }
 
     // ボス更新
@@ -777,14 +789,14 @@ export class GameEngine {
     );
     if (bossOutcome.weakPointBroken) {
       this.audio.playBossBreak();
-      this.showAlert('ゴールド弱点 破壊!', 'gold');
+      this.showAlert('弱点破壊!', 'gold');
     }
     if (bossOutcome.deathStarted) {
       this.loop.triggerSlowMotion(0.32, 0.65);
       this.addCameraShake(0.95);
       this.triggerScreenFlash('gold', 0.45);
       this.audio.playBossBreak();
-      this.showAlert('OVERKILL FINISH!!', 'gold', '連続爆破フィニッシュ!');
+      this.showAlert('OVERKILL!!', 'gold');
     }
     for (const ex of bossOutcome.deathExplosions) {
       this.audio.playExplosion(2);
@@ -815,7 +827,7 @@ export class GameEngine {
       this.loop.triggerHitStop(0.06, 0.08);
       this.triggerScreenFlash('gold', 0.35);
       this.audio.setBgmScene('battle');
-      this.showAlert('ボス撃破! ゴールド宝箱を回収せよ', 'gold', '成長ポイント +4', 2);
+      this.showAlert('ボス撃破! 宝箱回収', 'gold', undefined, 2);
     }
 
     // 戦闘・射撃更新
@@ -864,7 +876,7 @@ export class GameEngine {
       this.triggerScreenFlash('cyan', 0.26);
       this.addFeverGauge(5 * combatOutcome.gatesInverted);
       this.score += Math.round(350 * combatOutcome.gatesInverted * this.bonusScoreMul * feverScoreMul);
-      this.showAlert('赤ゲート反転 成功!', 'safe', 'マイナスゲートがプラス強化へ変化!', 1);
+      this.showAlert('赤門反転!', 'safe', undefined, 1);
       this.emitHud();
     }
     if (combatOutcome.barrelExplosions > 0) {
@@ -888,7 +900,7 @@ export class GameEngine {
           scale: 1.45,
         });
       }
-      this.showAlert(`部位破壊: ${combatOutcome.bossPartsBroken[0]}`, 'gold', 'シールド崩壊・与ダメージ1.6倍', 2);
+      this.showAlert(`部位破壊: ${combatOutcome.bossPartsBroken[0]}`, 'gold', undefined, 2);
     }
     if (combatOutcome.healFromMedic > 0) {
       this.hp = Math.min(this.maxHp, this.hp + combatOutcome.healFromMedic);
@@ -917,7 +929,7 @@ export class GameEngine {
       const relieved = this.defenseSystem.recordEnemyKill(k.side, k.isElite);
       if (relieved) {
         this.score += 320;
-        this.showAlert('防衛ライン 危機解除!', 'safe', undefined, 2);
+        this.showAlert('防衛危機解除!', 'safe', undefined, 2);
       }
     }
 
@@ -978,12 +990,12 @@ export class GameEngine {
     for (const side of laneRes.relievedSides) {
       this.score += 320;
       this.audio.playGatePass(true);
-      this.showAlert(`${side === 'left' ? '左レーン' : '右レーン'} 危機解除!`, 'safe');
+      this.showAlert(`${side === 'left' ? '左' : '右'}レーン危機解除!`, 'safe');
     }
     for (const side of laneRes.misstepTriggeredSides) {
       this.audio.playAlert();
-      const safeDir = side === 'left' ? '→ 右レーンへ避難' : '← 左レーンへ避難';
-      this.showAlert(`${side === 'left' ? '左レーン' : '右レーン'} 防衛突破! 1.8秒後に反撃`, 'warning', safeDir, 3);
+      const safeDir = side === 'left' ? '右へ →' : '← 左へ';
+      this.showAlert(`${side === 'left' ? '左' : '右'}防衛突破! ${safeDir}`, 'warning', undefined, 3);
       this.dodgeSystem.spawnRectHazard({
         x: side === 'left' ? -2.1 : 2.1,
         z: 0,
@@ -1055,12 +1067,12 @@ export class GameEngine {
         color: '#22d3ee',
         scale: 1.35,
       });
-      this.showAlert('JUST DODGE! +240', 'overdrive', 'スローモーション発動', 2);
+      this.showAlert('JUST DODGE!', 'overdrive', undefined, 2);
     }
     if (dodgeOutcome.overdriveTriggered) {
       this.audio.playOverdrive();
       this.triggerScreenFlash('cyan', 0.3);
-      this.showAlert('オーバードライブ発動! 連射UP', 'overdrive', 'ジャスト回避3連続達成!', 2);
+      this.showAlert('OVERDRIVE!', 'overdrive', undefined, 2);
     }
     if (dodgeOutcome.wasHit) {
       this.armor = Math.max(0, this.armor - dodgeOutcome.armorBroken);
@@ -1110,11 +1122,11 @@ export class GameEngine {
       });
       const evoLabel =
         evoTier === 1
-          ? 'Mk-II 強化アーマー'
+          ? 'Mk-II'
           : evoTier === 2
-            ? 'Mk-III 重装エグゾスーツ'
-            : 'Mk-IV 決戦メック';
-      this.showAlert(`アーマー進化! ${evoLabel}`, 'gold', '自機シルエット＆出力が強化!');
+            ? 'Mk-III'
+            : 'Mk-IV';
+      this.showAlert(`進化 ${evoLabel}!`, 'gold');
     }
 
     // HUD を約20Hzで同期
@@ -1198,14 +1210,14 @@ export class GameEngine {
     if (g.growthPointEarned > 0) this.upgradeSystem.grantGrowthPoints(g.growthPointEarned);
     if (g.armorRecoveredFromSolo) {
       this.armor = Math.min(this.maxArmor, this.armor + 1);
-      this.showAlert('ソロ作戦ボーナス: 装甲 +1', 'safe');
+      this.showAlert('ソロ装甲 +1', 'safe');
     }
     if (g.grantEquipmentId) {
       const res = this.upgradeSystem.grantEquipment(g.grantEquipmentId);
       this.syncUnlockedEquipment();
       this.handleEquipmentAwakening(g.grantEquipmentId, res.awakeningTier);
       for (const syn of res.newlyActivatedSynergies) {
-        this.showAlert(`自動連携発動: ${syn.name}`, 'gold', syn.description);
+        this.showAlert(`連携: ${syn.name}`, 'gold');
       }
     }
   }
@@ -1359,7 +1371,7 @@ export class GameEngine {
       this.audio.playOverdrive();
       this.addCameraShake(0.65);
       this.triggerScreenFlash('gold', 0.42);
-      this.showAlert('FEVER TIME!!', 'gold', '射速1.8倍・全貫通・スコア2倍（8秒）');
+      this.showAlert('FEVER ×2', 'gold');
       this.pushFloatingText({
         x: this.playerX,
         y: 2.8,
@@ -1399,11 +1411,10 @@ export class GameEngine {
   private handleEquipmentAwakening(equipmentId: string, awakeningTier: 0 | 1 | 2 | 3): void {
     if (awakeningTier <= 0) return;
     const eqName = EQUIPMENT_MAP[equipmentId]?.name ?? equipmentId;
-    const lvLabel = awakeningTier === 3 ? 'Lv15 最終覚醒' : awakeningTier === 2 ? 'Lv10 黄金覚醒' : 'Lv5 蒼炎覚醒';
     this.audio.playOverdrive();
     this.addCameraShake(0.42);
     this.triggerScreenFlash('gold', 0.34);
-    this.showAlert(`武器覚醒! ${eqName}`, 'gold', `${lvLabel} — 弾サイズ・貫通・威力が大幅強化!`);
+    this.showAlert(`覚醒: ${eqName}`, 'gold');
     this.pushFloatingText({
       x: this.playerX,
       y: 2.65,
@@ -1470,7 +1481,7 @@ export class GameEngine {
     if (safeGuideText) {
       computedAlert = { text: safeGuideText, tone: 'warning' };
     } else if (overdriveActive && !computedAlert) {
-      computedAlert = { text: 'オーバードライブ中 連射UP', tone: 'overdrive' };
+      computedAlert = { text: 'OVERDRIVE!', tone: 'overdrive' };
     }
 
     const bossSnap = this.bossSystem.getSnapshot();
@@ -1489,9 +1500,9 @@ export class GameEngine {
 
     let laneWarningText: string | null = null;
     if (this.defenseSystem.left.pressure >= 8 && this.defenseSystem.left.pressure >= this.defenseSystem.right.pressure) {
-      laneWarningText = '左レーン漏れ多発・左側撃破で減圧';
+      laneWarningText = '← 左レーン警戒';
     } else if (this.defenseSystem.right.pressure >= 8) {
-      laneWarningText = '右レーン漏れ多発・右側撃破で減圧';
+      laneWarningText = '右レーン警戒 →';
     }
 
     gameStore.setHud({

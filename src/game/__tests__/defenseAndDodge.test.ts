@@ -224,5 +224,21 @@ describe('DefenseLaneSystem & DodgeSystem', () => {
     });
     const rightRect = dodge.hazards.find((h) => h.kind === 'red_rect' && h.x > 0)!;
     expect(dodge.getEscapeDirection(3.2, rightRect)).toBe(-1);
+
+    // 6分割safe_laneが複数ある場合は最も近いsafe_laneの中心Xへ誘導する
+    const multiDodge = new DodgeSystem();
+    multiDodge.spawnSafeLane({ x: -2.325, width: 1.48, length: 14, countdown: 1.5 }); // lane 1
+    multiDodge.spawnSafeLane({ x: 3.875, width: 1.48, length: 14, countdown: 1.5 }); // lane 5
+    multiDodge.spawnRectHazard({
+      x: 0.775,
+      width: 1.48,
+      length: 14,
+      damage: 25,
+      countdown: 1.5,
+      withSafeLane: false,
+    });
+    const midRed = multiDodge.hazards.find((h) => h.kind === 'red_rect')!;
+    expect(multiDodge.getEscapeDirection(-0.5, midRed)).toBe(-1); // lane1(-2.325)が近い
+    expect(multiDodge.getEscapeDirection(1.2, midRed)).toBe(1); // lane5(3.875)が近い
   });
 });
