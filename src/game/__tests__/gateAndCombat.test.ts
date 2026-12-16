@@ -388,7 +388,13 @@ describe('GateSystem & CombatSystem', () => {
     expect(frontEnemy.hp).toBeLessThan(300);
     expect(backGate.invertProgress).toBe(0);
 
-    // 4. 兵士スタガー連射＆弾種反映＆コンパクト横隊フォーメーション（横幅±1.15以内）
+    // 4. 兵士スタガー連射＆弾種反映＆コンパクト横隊フォーメーション（横幅±1.15以内・縦間隔0.48）
+    combat.reset(7);
+    const squadRows = combat.getVisualSquad(0, 'soldier_assault');
+    expect(squadRows.every((s) => Math.abs(s.x) <= 1.15 + 1e-6)).toBe(true);
+    expect(squadRows[0]?.z).toBeCloseTo(0.72, 2);
+    expect((squadRows[5]?.z ?? 0) - (squadRows[0]?.z ?? 0)).toBeCloseTo(0.48, 2);
+
     combat.reset(12);
     const squad = combat.getVisualSquad(0, 'soldier_assault');
     expect(squad.every((s) => Math.abs(s.x) <= 1.15 + 1e-6)).toBe(true);

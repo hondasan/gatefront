@@ -132,41 +132,17 @@ export class CombatSystem {
       tier: 'normal' | 'elite' | 'mech';
     }> = [];
 
-    // 兵士の密集横隊フォーメーション（自機すぐ後ろに横幅±1.15以内・1列4〜5人・sz = 0.95 + row * 0.65）
-    const appendCompactRows = (
-      startIndex: number,
-      count: number,
-      tier: 'normal' | 'elite' | 'mech'
-    ): number => {
-      const colsPerRow = tier === 'mech' ? 4 : 5;
-      const colSpacing = tier === 'mech' ? 0.68 : 0.48;
-      for (let i = 0; i < count; i++) {
-        const slot = startIndex + i;
-        const row = Math.floor(slot / colsPerRow);
-        const col = slot % colsPerRow;
-        const rowSize = Math.min(colsPerRow, count - (slot - startIndex - col));
-        const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowSize - 1) / 2) * colSpacing));
-        list.push({
-          x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
-          z: 0.95 + row * 0.65,
-          rank,
-          typeId: soldierTypeId,
-          tier,
-        });
-      }
-      return Math.ceil((startIndex + count) / colsPerRow) * colsPerRow;
-    };
-
+    // 兵士の密集横隊フォーメーション（コンパクト化：横幅±1.15以内・縦間隔0.48・sz = 0.72 + row * 0.48）
     let rowCursor = 0;
     if (mechCount > 0) {
       for (let i = 0; i < mechCount; i++) {
         const row = Math.floor(i / 4);
         const col = i % 4;
         const rowSize = Math.min(4, mechCount - row * 4);
-        const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowSize - 1) / 2) * 0.68));
+        const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowSize - 1) / 2) * 0.54));
         list.push({
           x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
-          z: 0.95 + row * 0.65,
+          z: 0.72 + row * 0.48,
           rank,
           typeId: soldierTypeId,
           tier: 'mech',
@@ -180,10 +156,10 @@ export class CombatSystem {
         const row = Math.floor(rowCursor / 5) + Math.floor(i / 5);
         const col = i % 5;
         const rowCount = Math.min(5, eliteCount - Math.floor(i / 5) * 5);
-        const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowCount - 1) / 2) * 0.5));
+        const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowCount - 1) / 2) * 0.42));
         list.push({
           x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
-          z: 0.95 + row * 0.65,
+          z: 0.72 + row * 0.48,
           rank,
           typeId: soldierTypeId,
           tier: 'elite',
@@ -198,10 +174,10 @@ export class CombatSystem {
         const row = baseRow + Math.floor(i / 5);
         const col = i % 5;
         const rowCount = Math.min(5, normalCount - Math.floor(i / 5) * 5);
-        const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowCount - 1) / 2) * 0.48));
+        const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowCount - 1) / 2) * 0.38));
         list.push({
           x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
-          z: 0.95 + row * 0.65,
+          z: 0.72 + row * 0.48,
           rank,
           typeId: soldierTypeId,
           tier: 'normal',
@@ -209,7 +185,6 @@ export class CombatSystem {
       }
     }
 
-    void appendCompactRows;
     return list;
   }
 
@@ -574,9 +549,9 @@ export class CombatSystem {
 
         const row = Math.floor(idx / 5);
         const col = idx % 5;
-        const offsetX = Math.max(-1.12, Math.min(1.12, (col - 2) * 0.52));
+        const offsetX = Math.max(-0.95, Math.min(0.95, (col - 2) * 0.38));
         const sx = Math.max(-4.5, Math.min(4.5, playerX + offsetX));
-        const sz = 0.95 + row * 0.65 - 0.55;
+        const sz = 0.72 + row * 0.48 - 0.42;
         const jitter = (rng.next() - 0.5) * 0.04;
         const shotAngle = baseAimRad * 0.8 + jitter;
 

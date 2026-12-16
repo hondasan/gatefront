@@ -218,10 +218,10 @@ export class BattleRenderer {
 
   // 動的マップ
   private gateMeshes = new Map<number, GateMeshBundle>();
-  private gatePillarGeo = new THREE.BoxGeometry(0.24, 2.95, 0.28);
-  private gateBeamGeo = new THREE.BoxGeometry(4.08, 0.24, 0.28);
-  private gatePanelGeo = new THREE.PlaneGeometry(3.75, 2.55);
-  private gateFloorGlowGeo = new THREE.PlaneGeometry(3.8, 4.4);
+  private gatePillarGeo = new THREE.BoxGeometry(0.22, 2.6, 0.26);
+  private gateBeamGeo = new THREE.BoxGeometry(3.55, 0.22, 0.26);
+  private gatePanelGeo = new THREE.PlaneGeometry(3.25, 2.25);
+  private gateFloorGlowGeo = new THREE.PlaneGeometry(3.35, 3.8);
   private hazardMeshes = new Map<number, HazardMeshBundle>();
   private encounterMeshes = new Map<number, THREE.Group>();
   private subweaponMeshes = new Map<string, THREE.Group>();
@@ -270,21 +270,29 @@ export class BattleRenderer {
   }
 
   private setupPostProcessing(): void {
-    const composer = new EffectComposer(this.renderer);
-    const renderPass = new RenderPass(this.scene, this.camera);
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(this.width, this.height),
-      0.48,
-      0.35,
-      0.78
-    );
-    const outputPass = new OutputPass();
-    composer.addPass(renderPass);
-    composer.addPass(bloomPass);
-    composer.addPass(outputPass);
-    this.composer = composer;
-    this.bloomPass = bloomPass;
-    this.applyQualityAndResize(this.width, this.height, this.quality);
+    try {
+      const composer = new EffectComposer(this.renderer);
+      const renderPass = new RenderPass(this.scene, this.camera);
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(this.width, this.height),
+        0.48,
+        0.35,
+        0.78
+      );
+      const outputPass = new OutputPass();
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+      this.composer = composer;
+      this.bloomPass = bloomPass;
+      this.applyQualityAndResize(this.width, this.height, this.quality);
+    } catch (err) {
+      console.warn('[BattleRenderer] Post-processing disabled (fallback to standard render):', err);
+      this.bloomPass?.dispose();
+      this.composer?.dispose();
+      this.bloomPass = null;
+      this.composer = null;
+    }
   }
 
   applyQualityAndResize(width: number, height: number, quality: QualityPreset): void {
@@ -303,14 +311,22 @@ export class BattleRenderer {
     this.renderer.shadowMap.enabled = quality !== 'low';
 
     if (this.composer && this.bloomPass) {
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(this.width, this.height);
-      this.bloomPass.setSize(this.width, this.height);
+      try {
+        this.composer.setPixelRatio(dpr);
+        this.composer.setSize(this.width, this.height);
+        this.bloomPass.setSize(this.width, this.height);
+      } catch (err) {
+        console.warn('[BattleRenderer] Post-processing resize failed; disabling Bloom:', err);
+        this.bloomPass.dispose();
+        this.composer.dispose();
+        this.bloomPass = null;
+        this.composer = null;
+      }
     }
 
     this.camera.aspect = this.width / this.height;
-    // モバイル縦長でも両レーンが収まるようにFOVを自動調整（PC=46 / 縦画面=60）
-    this.camera.fov = this.camera.aspect < 1.0 ? 60 : 46;
+    // モバイル縦長でも両レーンが収まるようにFOVを自動調整（PC=48 / 縦画面=60）
+    this.camera.fov = this.camera.aspect < 1.0 ? 60 : 48;
     this.camera.updateProjectionMatrix();
   }
 
@@ -376,23 +392,23 @@ export class BattleRenderer {
       roughness: 0.52,
       metalness: 0.22,
     });
-    this.roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(11.6, 190), this.roadMat);
+    this.roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(13.2, 190), this.roadMat);
     this.roadMesh.rotation.x = -Math.PI / 2;
     this.roadMesh.position.set(0, 0, -68);
     this.roadMesh.receiveShadow = true;
     this.scene.add(this.roadMesh);
 
-    // 水色の発光防衛ライン（z = +2.4 に横一線描画）
+    // 水色の発光防衛ライン（z = +1.75 に横一線描画）
     this.defenseLineMat = new THREE.MeshBasicMaterial({
       color: '#38bdf8',
       transparent: true,
       opacity: 0.92,
     });
     const defenseLine = new THREE.Mesh(
-      new THREE.BoxGeometry(11.6, 0.05, 0.14),
+      new THREE.BoxGeometry(13.2, 0.05, 0.14),
       this.defenseLineMat
     );
-    defenseLine.position.set(0, 0.04, 2.4);
+    defenseLine.position.set(0, 0.04, 1.75);
     this.scene.add(defenseLine);
 
     this.defenseGlowMat = new THREE.MeshBasicMaterial({
@@ -404,40 +420,40 @@ export class BattleRenderer {
       side: THREE.DoubleSide,
     });
     const defenseGlow = new THREE.Mesh(
-      new THREE.PlaneGeometry(11.6, 0.72),
+      new THREE.PlaneGeometry(13.2, 0.72),
       this.defenseGlowMat
     );
     defenseGlow.rotation.x = -Math.PI / 2;
-    defenseGlow.position.set(0, 0.03, 2.4);
+    defenseGlow.position.set(0, 0.03, 1.75);
     this.scene.add(defenseGlow);
 
-    for (const sx of [-5.75, 5.75]) {
+    for (const sx of [-6.55, 6.55]) {
       const post = new THREE.Mesh(
         new THREE.BoxGeometry(0.18, 0.46, 0.24),
         this.defenseLineMat
       );
-      post.position.set(sx, 0.24, 2.4);
+      post.position.set(sx, 0.24, 1.75);
       this.scene.add(post);
     }
 
-    // 警戒縞ガードレール縁石＋クリーム色ガードブロック（左右常設）
+    // 警戒縞ガードレール縁石＋クリーム色ガードブロック（左右常設・路肩余白拡大）
     const stripeTex = this.textures.getHazardStripeTexture();
     const stripeMat = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.5 });
     const railMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.5, roughness: 0.4 });
     const blockMat = new THREE.MeshStandardMaterial({ color: '#e2dcd0', roughness: 0.55 });
     for (const side of [-1, 1]) {
       const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.36, 190), stripeMat);
-      curb.position.set(side * 5.95, 0.18, -68);
+      curb.position.set(side * 6.75, 0.18, -68);
       curb.receiveShadow = true;
       this.scene.add(curb);
 
       const outerWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.9, 190), railMat);
-      outerWall.position.set(side * 6.32, 0.45, -68);
+      outerWall.position.set(side * 7.12, 0.45, -68);
       this.scene.add(outerWall);
 
       for (let bz = 14; bz > -140; bz -= 6) {
         const block = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.48, 1.8), blockMat);
-        block.position.set(side * 6.32, 0.72, bz);
+        block.position.set(side * 7.12, 0.72, bz);
         this.scene.add(block);
       }
     }
@@ -458,7 +474,7 @@ export class BattleRenderer {
 
       for (const side of [-1, 1]) {
         const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.95, 16.5, 1.4), this.pylonMat);
-        pylon.position.set(side * 6.5, 7.6, 0);
+        pylon.position.set(side * 7.3, 7.6, 0);
         pylon.rotation.z = side * 0.11;
         pylon.castShadow = true;
         seg.add(pylon);
@@ -467,7 +483,7 @@ export class BattleRenderer {
         for (const zOff of [-13, -9, -5, 5, 9, 13]) {
           const cableGeo = new THREE.CylinderGeometry(0.032, 0.032, 17.5, 4);
           const cable = new THREE.Mesh(cableGeo, this.cableMat);
-          cable.position.set(side * 6.2, 7.2, zOff * 0.45);
+          cable.position.set(side * 7.0, 7.2, zOff * 0.45);
           cable.rotation.x = zOff > 0 ? -0.62 : 0.62;
           seg.add(cable);
         }
@@ -475,13 +491,13 @@ export class BattleRenderer {
         // 街灯
         for (const lz of [-15, 0]) {
           const pole = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.4, 0.14), lampPoleMat);
-          pole.position.set(side * 6.1, 2.2, lz);
+          pole.position.set(side * 6.9, 2.2, lz);
           seg.add(pole);
           const arm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 0.12), lampPoleMat);
-          arm.position.set(side * 5.65, 4.35, lz);
+          arm.position.set(side * 6.45, 4.35, lz);
           seg.add(arm);
           const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 0.16), lampGlowMat);
-          bulb.position.set(side * 5.35, 4.28, lz);
+          bulb.position.set(side * 6.15, 4.28, lz);
           seg.add(bulb);
         }
       }
@@ -577,6 +593,7 @@ export class BattleRenderer {
     this.captainEvo1 = cap.evoTier1;
     this.captainEvo2 = cap.evoTier2;
     this.captainEvo3 = cap.evoTier3;
+    this.captainGroup.scale.setScalar(0.76);
     this.scene.add(this.captainGroup);
 
     // 頭上「YOU」マーカー
@@ -585,17 +602,17 @@ export class BattleRenderer {
       depthTest: false,
     });
     this.markerSprite = new THREE.Sprite(this.markerMat);
-    this.markerSprite.position.set(0, 2.2, 0);
-    this.markerSprite.scale.set(1.05, 0.72, 1);
+    this.markerSprite.position.set(0, 1.75, 0);
+    this.markerSprite.scale.set(0.78, 0.54, 1);
     this.scene.add(this.markerSprite);
 
-    // 足元金色当たり判定円
+    // 足元金色当たり判定円（6分割レーン1.55幅に収まる直径1.12）
     this.hitboxMat = new THREE.MeshBasicMaterial({
       map: this.textures.getHitboxRingTexture(false),
       transparent: true,
       depthWrite: false,
     });
-    this.hitboxMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 1.65), this.hitboxMat);
+    this.hitboxMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 1.12), this.hitboxMat);
     this.hitboxMesh.rotation.x = -Math.PI / 2;
     this.hitboxMesh.position.set(0, 0.04, 0);
     this.scene.add(this.hitboxMesh);
@@ -613,7 +630,7 @@ export class BattleRenderer {
 
     // 超頻オーラリング
     this.overdriveRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.85, 1.05, 24),
+      new THREE.RingGeometry(0.62, 0.78, 24),
       new THREE.MeshBasicMaterial({
         color: '#22d3ee',
         side: THREE.DoubleSide,
@@ -1021,7 +1038,7 @@ export class BattleRenderer {
     this.captainEvo2.visible = tier >= 2;
     this.captainEvo3.visible = tier >= 3;
     this.captainGroup.scale.setScalar(
-      this.captainIsGlb ? 1.08 + tier * 0.08 : 1.0 + tier * 0.07
+      this.captainIsGlb ? 0.8 + tier * 0.03 : 0.76 + tier * 0.03
     );
     this.captainLeftLeg.rotation.x = stride * 0.55;
     this.captainRightLeg.rotation.x = -stride * 0.55;
@@ -1060,7 +1077,7 @@ export class BattleRenderer {
     }
 
     this.markerSprite.visible = snap.cameraMode === 'battle';
-    this.markerSprite.position.set(snap.playerX, 2.2 + Math.sin(snap.time * 4) * 0.08, 0);
+    this.markerSprite.position.set(snap.playerX, 1.75 + Math.sin(snap.time * 4) * 0.06, 0);
     this.hitboxMesh.visible = snap.cameraMode === 'battle';
     this.hitboxMesh.position.set(snap.playerX, 0.04, 0);
 
@@ -1071,8 +1088,8 @@ export class BattleRenderer {
     if (this.escapeArrowGroup.visible) {
       const dir = snap.dangerState.escapeDir;
       this.escapeArrowGroup.position.set(
-        snap.playerX + dir * (1.25 + Math.sin(snap.time * 14) * 0.15),
-        0.55,
+        snap.playerX + dir * (0.95 + Math.sin(snap.time * 14) * 0.12),
+        0.48,
         0
       );
       this.escapeArrowGroup.rotation.y = dir > 0 ? 0 : Math.PI;
@@ -1084,9 +1101,9 @@ export class BattleRenderer {
       this.overdriveRing.rotation.z = snap.time * 4;
     }
 
-    // カメラ位置（元ネタ準拠：下端25%付近に自機＋横隊＋水色防衛ラインが収まる見通し構図）
-    this.camBattlePos.set(snap.playerX * 0.25, 11.2, 12.2);
-    this.camBattleLook.set(snap.playerX * 0.16, 0.3, -11.5);
+    // カメラ位置（迫力と見渡しやすさを両立したスイートスポット）
+    this.camBattlePos.set(snap.playerX * 0.22, 9.0, 9.6);
+    this.camBattleLook.set(snap.playerX * 0.14, 0.45, -13.0);
 
     if (snap.cameraMode === 'title') {
       this.camera.position.copy(this.camTitlePos);
@@ -1127,10 +1144,10 @@ export class BattleRenderer {
       sModel.root.visible = true;
       const sc =
         s.tier === 'mech'
-          ? 1.55
+          ? 1.12
           : s.tier === 'elite'
-            ? 1.25
-            : 0.86;
+            ? 0.92
+            : 0.64 + s.rank * 0.05;
       const phase = snap.time * 11 + i * 0.9;
       const swing = Math.sin(phase);
       const bob = Math.abs(Math.cos(phase)) * 0.07;
@@ -1228,11 +1245,12 @@ export class BattleRenderer {
       const swing = isStatic ? 0 : Math.sin(walkPhase) * 0.5;
 
       const hb = e.hitBounce ?? 0;
+      const visualScale = e.scale * 0.76;
       inst.root.position.set(e.x, e.y + hover + spiderHop + walkBob, e.z);
       inst.root.scale.set(
-        e.scale * (1 + hb * 0.16),
-        e.scale * (1 + hb * 0.08),
-        e.scale * (1 - hb * 0.1)
+        visualScale * (1 + hb * 0.16),
+        visualScale * (1 + hb * 0.08),
+        visualScale * (1 - hb * 0.1)
       );
       inst.root.rotation.x = e.kind === 'barricade' ? 0 : -0.22 * e.hitFlash;
       inst.root.rotation.z =
@@ -1355,7 +1373,16 @@ export class BattleRenderer {
     this.updateFloatingPopups(dt, snap);
 
     if (this.quality !== 'low' && this.composer) {
-      this.composer.render();
+      try {
+        this.composer.render();
+      } catch (err) {
+        console.warn('[BattleRenderer] Composer render failed; falling back to standard render:', err);
+        this.bloomPass?.dispose();
+        this.composer?.dispose();
+        this.bloomPass = null;
+        this.composer = null;
+        this.renderer.render(this.scene, this.camera);
+      }
     } else {
       this.renderer.render(this.scene, this.camera);
     }
@@ -1373,7 +1400,7 @@ export class BattleRenderer {
       let mesh = this.subweaponMeshes.get(sub.id);
       if (!mesh) {
         mesh = buildEquipmentModel(sub.id);
-        mesh.scale.setScalar(0.58);
+        mesh.scale.setScalar(0.44);
         this.subweaponMeshes.set(sub.id, mesh);
         this.scene.add(mesh);
       }
@@ -1392,7 +1419,7 @@ export class BattleRenderer {
       let mesh = this.summonMeshes.get(sum.id);
       if (!mesh) {
         mesh = buildEquipmentModel(sum.id);
-        mesh.scale.setScalar(0.78);
+        mesh.scale.setScalar(0.58);
         this.summonMeshes.set(sum.id, mesh);
         this.scene.add(mesh);
       }
@@ -1423,11 +1450,11 @@ export class BattleRenderer {
           fog: false,
         });
         const leftPillar = new THREE.Mesh(this.gatePillarGeo, frameMat);
-        leftPillar.position.set(-1.92, 1.48, 0);
+        leftPillar.position.set(-1.66, 1.3, 0);
         const rightPillar = new THREE.Mesh(this.gatePillarGeo, frameMat);
-        rightPillar.position.set(1.92, 1.48, 0);
+        rightPillar.position.set(1.66, 1.3, 0);
         const topBeam = new THREE.Mesh(this.gateBeamGeo, frameMat);
-        topBeam.position.set(0, 2.92, 0);
+        topBeam.position.set(0, 2.58, 0);
 
         const panelMat = new THREE.MeshBasicMaterial({
           transparent: true,
@@ -1436,7 +1463,7 @@ export class BattleRenderer {
           fog: false,
         });
         const panel = new THREE.Mesh(this.gatePanelGeo, panelMat);
-        panel.position.set(0, 1.62, 0);
+        panel.position.set(0, 1.42, 0);
 
         const glowMat = new THREE.MeshBasicMaterial({
           color: '#38bdf8',
@@ -1447,7 +1474,7 @@ export class BattleRenderer {
         });
         const floorGlow = new THREE.Mesh(this.gateFloorGlowGeo, glowMat);
         floorGlow.rotation.x = -Math.PI / 2;
-        floorGlow.position.set(0, 0.03, 1.8);
+        floorGlow.position.set(0, 0.03, 1.6);
 
         group.add(leftPillar, rightPillar, topBeam, panel, floorGlow);
         this.scene.add(group);
@@ -1767,7 +1794,7 @@ export class BattleRenderer {
     const glb = await this.loadGlb('models/captain.glb');
     if (!glb) return;
 
-    glb.scale.setScalar(1.08);
+    glb.scale.setScalar(0.8);
     const prevPos = this.captainGroup.position.clone();
     const prevRot = this.captainGroup.rotation.clone();
     this.scene.remove(this.captainGroup);

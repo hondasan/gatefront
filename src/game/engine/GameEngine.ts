@@ -1613,16 +1613,16 @@ export class GameEngine {
 
     const subweapons = this.upgradeSystem.state.subweaponIds.map((id, idx) => ({
       id,
-      x: this.playerX + (idx % 2 === 0 ? -1.05 : 1.05),
-      y: 1.45 + Math.floor(idx / 2) * 0.35,
-      z: 0.1 + Math.sin(this.totalTime * 3 + idx) * 0.15,
+      x: this.playerX + (idx % 2 === 0 ? -0.72 : 0.72),
+      y: 1.15 + Math.floor(idx / 2) * 0.28,
+      z: 0.08 + Math.sin(this.totalTime * 3 + idx) * 0.12,
     }));
 
     const summons = this.upgradeSystem.state.summonIds.map((id, idx) => ({
       id,
-      x: this.playerX + (idx % 2 === 0 ? -1.4 : 1.4),
-      y: id.includes('gunship') || id.includes('wyvern') || id.includes('nebula') ? 2.4 : 0.1,
-      z: -1.6 - Math.floor(idx / 2) * 1.1,
+      x: this.playerX + (idx % 2 === 0 ? -0.95 : 0.95),
+      y: id.includes('gunship') || id.includes('wyvern') || id.includes('nebula') ? 1.95 : 0.08,
+      z: -1.25 - Math.floor(idx / 2) * 0.85,
     }));
 
     const bursts = this.pendingBursts.splice(0, this.pendingBursts.length);

@@ -11,6 +11,7 @@ export class RendererBridge {
   private disposed = false;
   private onBackendSelected?: (backend: 'worker' | 'main') => void;
   private readonly baseUrl: string;
+  public initError: string | null = null;
 
   constructor(
     container: HTMLElement,
@@ -54,14 +55,26 @@ export class RendererBridge {
     width: number,
     height: number
   ): void {
-    this.renderer = new BattleRenderer(
-      canvas,
-      width,
-      height,
-      this.quality,
-      this.baseUrl
-    );
-    this.onBackendSelected?.('main');
+    try {
+      this.renderer = new BattleRenderer(
+        canvas,
+        width,
+        height,
+        this.quality,
+        this.baseUrl
+      );
+      this.initError = null;
+      this.onBackendSelected?.('main');
+    } catch (err) {
+      this.renderer = null;
+      this.initError = err instanceof Error ? err.message : String(err);
+      console.error(
+        '[RendererBridge] WebGLRenderer initialization failed; continuing without 3D canvas:',
+        err
+      );
+      return;
+    }
+
     if (this.latestSnapshot) {
       try {
         this.renderer.renderFrame(this.latestSnapshot);
@@ -77,7 +90,11 @@ export class RendererBridge {
     const height = Math.max(1, this.container.clientHeight);
 
     if (this.renderer) {
-      this.renderer.applyQualityAndResize(width, height, quality);
+      try {
+        this.renderer.applyQualityAndResize(width, height, quality);
+      } catch (err) {
+        console.error('[RendererBridge] resize failed:', err);
+      }
     }
   }
 
@@ -100,7 +117,11 @@ export class RendererBridge {
       this.resizeObserver = null;
     }
     if (this.renderer) {
-      this.renderer.dispose();
+      try {
+        this.renderer.dispose();
+      } catch (err) {
+        console.error('[RendererBridge] dispose failed:', err);
+      }
       this.renderer = null;
     }
     if (this.canvas && this.canvas.parentElement === this.container) {
