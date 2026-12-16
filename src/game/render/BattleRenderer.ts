@@ -218,10 +218,10 @@ export class BattleRenderer {
 
   // 動的マップ
   private gateMeshes = new Map<number, GateMeshBundle>();
-  private gatePillarGeo = new THREE.BoxGeometry(0.22, 2.6, 0.26);
-  private gateBeamGeo = new THREE.BoxGeometry(3.55, 0.22, 0.26);
-  private gatePanelGeo = new THREE.PlaneGeometry(3.25, 2.25);
-  private gateFloorGlowGeo = new THREE.PlaneGeometry(3.35, 3.8);
+  private gatePillarGeo = new THREE.BoxGeometry(0.28, 3.25, 0.32);
+  private gateBeamGeo = new THREE.BoxGeometry(4.52, 0.28, 0.32);
+  private gatePanelGeo = new THREE.PlaneGeometry(4.05, 2.85);
+  private gateFloorGlowGeo = new THREE.PlaneGeometry(4.2, 4.8);
   private hazardMeshes = new Map<number, HazardMeshBundle>();
   private encounterMeshes = new Map<number, THREE.Group>();
   private subweaponMeshes = new Map<string, THREE.Group>();
@@ -1101,9 +1101,9 @@ export class BattleRenderer {
       this.overdriveRing.rotation.z = snap.time * 4;
     }
 
-    // カメラ位置（迫力と見渡しやすさを両立したスイートスポット）
-    this.camBattlePos.set(snap.playerX * 0.22, 9.0, 9.6);
-    this.camBattleLook.set(snap.playerX * 0.14, 0.45, -13.0);
+    // カメラ位置（自キャラを画面下25〜28%付近に引き上げ、背後兵士・防衛ラインも収まる構図）
+    this.camBattlePos.set(snap.playerX * 0.22, 9.6, 10.6);
+    this.camBattleLook.set(snap.playerX * 0.14, 0.3, -6.8);
 
     if (snap.cameraMode === 'title') {
       this.camera.position.copy(this.camTitlePos);
@@ -1450,11 +1450,11 @@ export class BattleRenderer {
           fog: false,
         });
         const leftPillar = new THREE.Mesh(this.gatePillarGeo, frameMat);
-        leftPillar.position.set(-1.66, 1.3, 0);
+        leftPillar.position.set(-2.12, 1.62, 0);
         const rightPillar = new THREE.Mesh(this.gatePillarGeo, frameMat);
-        rightPillar.position.set(1.66, 1.3, 0);
+        rightPillar.position.set(2.12, 1.62, 0);
         const topBeam = new THREE.Mesh(this.gateBeamGeo, frameMat);
-        topBeam.position.set(0, 2.58, 0);
+        topBeam.position.set(0, 3.22, 0);
 
         const panelMat = new THREE.MeshBasicMaterial({
           transparent: true,
@@ -1463,7 +1463,7 @@ export class BattleRenderer {
           fog: false,
         });
         const panel = new THREE.Mesh(this.gatePanelGeo, panelMat);
-        panel.position.set(0, 1.42, 0);
+        panel.position.set(0, 1.78, 0);
 
         const glowMat = new THREE.MeshBasicMaterial({
           color: '#38bdf8',
@@ -1474,7 +1474,7 @@ export class BattleRenderer {
         });
         const floorGlow = new THREE.Mesh(this.gateFloorGlowGeo, glowMat);
         floorGlow.rotation.x = -Math.PI / 2;
-        floorGlow.position.set(0, 0.03, 1.6);
+        floorGlow.position.set(0, 0.03, 2.0);
 
         group.add(leftPillar, rightPillar, topBeam, panel, floorGlow);
         this.scene.add(group);
