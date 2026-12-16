@@ -296,7 +296,7 @@ describe('GateSystem & CombatSystem', () => {
     expect(attackCount).toBeGreaterThanOrEqual(1);
   });
 
-  it('直線弾幕は正面±0.6幅のみ最大±5°で微補正し、手前（Z大）優先ヒットと兵士スタガー連射・弾種反映が機能する', () => {
+  it('狭角オートエイム（±16°・同レーン優先）と手前Z優先ヒット、コンパクト横隊フォーメーションが機能する', () => {
     const rng = new SeededRandom(7);
     const combat = new CombatSystem();
     const upgrades = new UpgradeSystem();
@@ -325,18 +325,18 @@ describe('GateSystem & CombatSystem', () => {
     combat.update(0.05, 0, stats, upgrades, gates, encounters, boss, 1, rng);
     expect(combat.lastAimYaw).toBe(0);
 
-    // 2. 正面幅±0.6以内の敵（x=0.45）には最大±5°以内の微補正のみ行う
+    // 2. 同レーン範囲内（x=1.2）には ±16°以内の狭角エイムで反応する
     encounters.enemies = [offLane];
     encounters.spawnEnemy({
       kind: 'robot',
-      x: 0.45,
+      x: 1.2,
       z: -14,
       maxHp: 200,
       vz: 0,
     });
     combat.update(0.22, 0, stats, upgrades, gates, encounters, boss, 1, rng);
     expect(combat.lastAimYaw).toBeGreaterThan(0);
-    expect(combat.lastAimYaw).toBeLessThanOrEqual((5 * Math.PI) / 180 + 1e-6);
+    expect(combat.lastAimYaw).toBeLessThanOrEqual((16 * Math.PI) / 180 + 1e-6);
 
     // 3. 手前（Zが大きい側）優先：赤ゲート（z=-14）の手前（z=-10）に敵がいる場合、先に敵へ命中しゲートに吸われない
     encounters.reset();
@@ -357,14 +357,13 @@ describe('GateSystem & CombatSystem', () => {
       isNegative: true,
       invertHp: 100,
     });
-    // 弾を直接敵の手前に1発配置して1フレーム進行
     combat.bullets = [
       {
         x: 0,
-        y: 0.78,
+        y: 0.88,
         z: -9.5,
         vx: 0,
-        vz: -54,
+        vz: -82,
         damage: 30,
         remainingRange: 30,
         maxRange: 30,
@@ -389,8 +388,10 @@ describe('GateSystem & CombatSystem', () => {
     expect(frontEnemy.hp).toBeLessThan(300);
     expect(backGate.invertProgress).toBe(0);
 
-    // 4. 兵士スタガー連射＆弾種反映（12名＋熔火弾で兵士弾にもhasMolten＆#fb923c色が乗る）
+    // 4. 兵士スタガー連射＆弾種反映＆コンパクト横隊フォーメーション（横幅±1.15以内）
     combat.reset(12);
+    const squad = combat.getVisualSquad(0, 'soldier_assault');
+    expect(squad.every((s) => Math.abs(s.x) <= 1.15 + 1e-6)).toBe(true);
     upgrades.grantEquipment('bullet_molten');
     const moltenStats = combat.computeStats({
       baseDamagePct: 100,
@@ -535,12 +536,19 @@ describe('GateSystem & CombatSystem', () => {
     expect(hasHeavyElite).toBe(false);
   });
 
-  it('赤門詳細ステップ通知・弾数×2反転・短縮間隔(38〜44m)と敵ノックバック＆Tier1〜3ロボ赤円非発射が機能する', () => {
+  it('赤門詳細ステップ通知・弾数×2反転・ゲート間隔(48〜54m)・ボス後報酬区間と敵ノックバック＆Tier1〜3ロボ赤円非発射が機能する', () => {
     const rng = new SeededRandom(55);
     const gates = new GateSystem();
     gates.reset(0);
-    gates.updateSpawn(22, 1, rng); // 18 + 22 = 40 >= 38 で1回目出現
+    gates.updateSpawn(32, 1, rng); // 18 + 32 = 50 >= 48 で1回目出現
     expect(gates.gates.length).toBe(2);
+
+    // ボス撃破後の連続2択装備ゲート展開
+    gates.reset(0);
+    gates.queueBossRewardGates(3);
+    gates.updateSpawn(10, 2, rng); // 18 + 10 = 28 >= 26
+    expect(gates.gates).toHaveLength(2);
+    expect(gates.gates.every((g) => Boolean(g.equipmentId))).toBe(true);
 
     const mulGate = gates.createCustomGate({
       x: 0,
@@ -660,15 +668,15 @@ describe('GateSystem & CombatSystem', () => {
     expect(b2.hp).toBeLessThanOrEqual(0);
     expect(nearbyRobo.hp).toBeLessThanOrEqual(0);
 
-    // ジャックポット門（+1 → +2 → +4 → ×2 → ×3）
+    // ジャックポット門（+1 → +2 → +4 → +6 → ×2）
     const jp = gates.createJackpotGate(0, -10, 1);
     gates.gates.push(jp);
     for (let s = 0; s < 4; s++) {
-      gates.applyBulletHitToGateDetailed(jp, 30, 1);
+      gates.applyBulletHitToGateDetailed(jp, 40, 1);
     }
-    expect(gates.formatGateLabel(jp).main).toBe('×3');
+    expect(gates.formatGateLabel(jp).main).toBe('×2');
     const jpPass = gates.advanceAndCheckPass(20, 0.6, 0, { isSolo: false, primaryMaxLevel: 1 });
     expect(jpPass[0].isJackpot).toBe(true);
-    expect(jpPass[0].soldiersMultiplier).toBe(3);
+    expect(jpPass[0].soldiersMultiplier).toBe(2);
   });
 });

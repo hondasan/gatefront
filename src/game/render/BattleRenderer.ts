@@ -70,9 +70,24 @@ interface GateMeshBundle {
 
 interface HazardMeshBundle {
   group: THREE.Group;
+  kind: FrameSnapshot['hazards'][number]['kind'];
   fillMesh: THREE.Mesh;
   fillMat: THREE.MeshBasicMaterial;
   borderMat: THREE.MeshBasicMaterial;
+  progressMesh?: THREE.Mesh;
+  progressMat?: THREE.MeshBasicMaterial;
+  arrowTex?: THREE.CanvasTexture;
+}
+
+interface ImpactPillarItem {
+  active: boolean;
+  group: THREE.Group;
+  outerMat: THREE.MeshBasicMaterial;
+  innerMat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  baseRadius: number;
+  baseHeight: number;
 }
 
 interface SoldierPoolItem {
@@ -81,6 +96,7 @@ interface SoldierPoolItem {
   rightLeg: THREE.Object3D;
   bodyMesh: THREE.Mesh;
   headMesh: THREE.Mesh;
+  gunMesh: THREE.Object3D | null;
   baseBodyMat: THREE.Material;
   baseHeadMat: THREE.Material;
 }
@@ -106,6 +122,10 @@ interface BossVisualBundle {
   auraRing?: THREE.Object3D;
   leftShieldRing?: THREE.Object3D;
   rightShieldRing?: THREE.Object3D;
+  leftPartHpGroup?: THREE.Group;
+  leftPartHpFill?: THREE.Mesh;
+  rightPartHpGroup?: THREE.Group;
+  rightPartHpFill?: THREE.Mesh;
   jetFlames?: THREE.Object3D[];
 }
 
@@ -121,14 +141,16 @@ export class BattleRenderer {
   private readonly baseUrl: string;
   private gltfLoader = new GLTFLoader();
 
-  private ambientLight = new THREE.HemisphereLight('#e2ecf8', '#334155', 1.45);
-  private sunLight = new THREE.DirectionalLight('#fff9f0', 1.8);
-  private rimLightCyan = new THREE.DirectionalLight('#38bdf8', 1.35);
-  private rimLightWarm = new THREE.DirectionalLight('#fb923c', 0.95);
+  private ambientLight = new THREE.HemisphereLight('#cbd5e1', '#1e293b', 1.15);
+  private sunLight = new THREE.DirectionalLight('#f8fafc', 1.75);
+  private rimLightCyan = new THREE.DirectionalLight('#38bdf8', 1.6);
+  private rimLightWarm = new THREE.DirectionalLight('#fb923c', 1.1);
 
   // 環境ループ用
   private roadMesh!: THREE.Mesh;
   private roadMat!: THREE.MeshStandardMaterial;
+  private defenseLineMat!: THREE.MeshBasicMaterial;
+  private defenseGlowMat!: THREE.MeshBasicMaterial;
   private waterMesh!: THREE.Mesh;
   private waterMat!: THREE.MeshStandardMaterial;
   private bridgeSegments: THREE.Group[] = [];
@@ -141,6 +163,7 @@ export class BattleRenderer {
 
   // 自機・タイトル演出
   private captainGroup!: THREE.Group;
+  private captainUpperBody!: THREE.Object3D;
   private captainScarf!: THREE.Object3D;
   private captainWeaponAnchor!: THREE.Object3D;
   private captainWeaponRecoilGroup!: THREE.Object3D;
@@ -176,11 +199,12 @@ export class BattleRenderer {
   private enemyPool = new Map<number, EnemyModelInstance>();
   private enemyFreePool = new Map<EnemyVisualKind, EnemyModelInstance[]>();
   private soldierPool: SoldierPoolItem[] = [];
-  private enemyProjMeshes: THREE.Mesh[] = [];
+  private enemyProjMeshes: THREE.Group[] = [];
   private particleInstanced!: THREE.InstancedMesh;
   private particles: ParticleItem[] = [];
   private shockwaves: ShockwaveItem[] = [];
   private hitCrosses: HitCrossItem[] = [];
+  private impactPillars: ImpactPillarItem[] = [];
   private floatingPopups: FloatingPopupItem[] = [];
   private readonly maxParticles = 180;
   private dummy = new THREE.Object3D();
@@ -208,6 +232,7 @@ export class BattleRenderer {
   private bossGlbLoading = new Set<BossId>();
   private bossWeakPointGroup!: THREE.Group;
   private bossWeakPointInner!: THREE.Mesh;
+  private bossBreakReticle!: THREE.Sprite;
   private lastFrameTime = 0;
 
   constructor(
@@ -250,8 +275,8 @@ export class BattleRenderer {
     this.renderer.shadowMap.enabled = quality !== 'low';
 
     this.camera.aspect = this.width / this.height;
-    // モバイル縦長でも両レーンが収まるようにFOVを自動調整
-    this.camera.fov = this.camera.aspect < 1.0 ? 62 : 50;
+    // モバイル縦長でも両レーンが収まるようにFOVを自動調整（PC=46 / 縦画面=60）
+    this.camera.fov = this.camera.aspect < 1.0 ? 60 : 46;
     this.camera.updateProjectionMatrix();
   }
 
@@ -322,6 +347,44 @@ export class BattleRenderer {
     this.roadMesh.position.set(0, 0, -68);
     this.roadMesh.receiveShadow = true;
     this.scene.add(this.roadMesh);
+
+    // 水色の発光防衛ライン（z = +2.4 に横一線描画）
+    this.defenseLineMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.92,
+    });
+    const defenseLine = new THREE.Mesh(
+      new THREE.BoxGeometry(11.6, 0.05, 0.14),
+      this.defenseLineMat
+    );
+    defenseLine.position.set(0, 0.04, 2.4);
+    this.scene.add(defenseLine);
+
+    this.defenseGlowMat = new THREE.MeshBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0.3,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const defenseGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.6, 0.72),
+      this.defenseGlowMat
+    );
+    defenseGlow.rotation.x = -Math.PI / 2;
+    defenseGlow.position.set(0, 0.03, 2.4);
+    this.scene.add(defenseGlow);
+
+    for (const sx of [-5.75, 5.75]) {
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.46, 0.24),
+        this.defenseLineMat
+      );
+      post.position.set(sx, 0.24, 2.4);
+      this.scene.add(post);
+    }
 
     // 警戒縞ガードレール縁石＋クリーム色ガードブロック（左右常設）
     const stripeTex = this.textures.getHazardStripeTexture();
@@ -467,6 +530,7 @@ export class BattleRenderer {
     // 自機（SD隊長）
     const cap = buildCaptainModel();
     this.captainGroup = cap.root;
+    this.captainUpperBody = cap.upperBody;
     this.captainScarf = cap.scarf;
     this.captainWeaponAnchor = cap.weaponAnchor;
     this.captainWeaponRecoilGroup = cap.weaponRecoilGroup;
@@ -560,8 +624,8 @@ export class BattleRenderer {
     // 共有ユニットアセット（本格SD敵・随伴兵士モデル用）
     this.sharedUnitAssets = createSharedUnitAssets();
 
-    // 二重構造エネルギー弾幕（白熱コア＋発光オーラ円錐）
-    const bulletCoreGeo = new THREE.CylinderGeometry(0.055, 0.055, 1.15, 6);
+    // 極細・高速・加算合成トレーサー弾幕（純白コア＋加算発光グロー）
+    const bulletCoreGeo = new THREE.CylinderGeometry(0.022, 0.022, 1.9, 6);
     bulletCoreGeo.rotateX(-Math.PI / 2);
     this.bulletCoreInstanced = new THREE.InstancedMesh(
       bulletCoreGeo,
@@ -570,14 +634,15 @@ export class BattleRenderer {
     );
     this.initInstancedMesh(this.bulletCoreInstanced);
 
-    const bulletGlowGeo = new THREE.ConeGeometry(0.16, 1.35, 8);
+    const bulletGlowGeo = new THREE.CylinderGeometry(0.055, 0.035, 2.2, 6);
     bulletGlowGeo.rotateX(-Math.PI / 2);
     this.bulletGlowInstanced = new THREE.InstancedMesh(
       bulletGlowGeo,
       new THREE.MeshBasicMaterial({
         color: '#ffffff',
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
       420
@@ -595,6 +660,7 @@ export class BattleRenderer {
         rightLeg: s.rightLeg,
         bodyMesh: s.bodyMesh,
         headMesh: s.headMesh,
+        gunMesh: s.gunMesh,
         baseBodyMat: s.bodyMesh.material as THREE.Material,
         baseHeadMat: s.headMesh.material as THREE.Material,
       });
@@ -631,17 +697,92 @@ export class BattleRenderer {
     this.bossWeakPointGroup.visible = false;
     this.scene.add(this.bossWeakPointGroup);
 
+    // ボス シールド崩壊時の大型白い照準レティクル「◎＋×」
+    this.bossBreakReticle = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.textures.getBreakReticleTexture(),
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      })
+    );
+    this.bossBreakReticle.renderOrder = 25;
+    this.bossBreakReticle.scale.set(3.2, 3.2, 1);
+    this.bossBreakReticle.visible = false;
+    this.scene.add(this.bossBreakReticle);
+
     // Blender生成GLBモデルの非同期プリロード＆差し替え
     void this.preloadGlbAssets();
 
-    // 敵の赤いプラズマ放物弾プール（最大16個）
-    const enemyProjGeo = new THREE.SphereGeometry(0.24, 10, 10);
-    const enemyProjMat = new THREE.MeshBasicMaterial({ color: '#ff3b30' });
+    // 敵の尾を引く赤いエネルギー弾プール（最大16個）
+    const projCoreGeo = new THREE.SphereGeometry(0.15, 10, 10);
+    const projCoreMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    const projHaloGeo = new THREE.SphereGeometry(0.29, 10, 10);
+    const projHaloMat = new THREE.MeshBasicMaterial({
+      color: '#ff3b30',
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const projTailGeo = new THREE.ConeGeometry(0.22, 1.35, 8);
+    projTailGeo.rotateX(Math.PI / 2);
+    const projTailMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444',
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
     for (let i = 0; i < 16; i++) {
-      const m = new THREE.Mesh(enemyProjGeo, enemyProjMat);
-      m.visible = false;
-      this.scene.add(m);
-      this.enemyProjMeshes.push(m);
+      const grp = new THREE.Group();
+      const core = new THREE.Mesh(projCoreGeo, projCoreMat);
+      const halo = new THREE.Mesh(projHaloGeo, projHaloMat);
+      const tail = new THREE.Mesh(projTailGeo, projTailMat);
+      tail.position.z = -0.7;
+      grp.add(tail, halo, core);
+      grp.visible = false;
+      this.scene.add(grp);
+      this.enemyProjMeshes.push(grp);
+    }
+
+    // 垂直の赤い爆撃着弾柱プール (12個)
+    const pillarOuterGeo = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 14, 1, true);
+    const pillarInnerGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.0, 10);
+    for (let i = 0; i < 12; i++) {
+      const group = new THREE.Group();
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: '#ef4444',
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const outerMesh = new THREE.Mesh(pillarOuterGeo, outerMat);
+      outerMesh.position.y = 0.5;
+      const innerMesh = new THREE.Mesh(pillarInnerGeo, innerMat);
+      innerMesh.position.y = 0.5;
+      group.add(outerMesh, innerMesh);
+      group.visible = false;
+      this.scene.add(group);
+      this.impactPillars.push({
+        active: false,
+        group,
+        outerMat,
+        innerMat,
+        life: 0,
+        maxLife: 0.34,
+        baseRadius: 1.2,
+        baseHeight: 11,
+      });
     }
 
     // 衝撃波リングプール (16個)
@@ -667,18 +808,19 @@ export class BattleRenderer {
       });
     }
 
-    // ヒットX字スラッシュ閃光プール (24個)
+    // ヒットX字スラッシュ閃光プール (24個・くっきりした黄色い「×」スパーク)
     for (let i = 0; i < 24; i++) {
       const group = new THREE.Group();
       const mat = new THREE.MeshBasicMaterial({
         color: '#fde047',
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.09), mat);
+      const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.11, 0.08), mat);
       s1.rotation.z = Math.PI / 4;
-      const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.09), mat);
+      const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.11, 0.08), mat);
       s2.rotation.z = -Math.PI / 4;
       group.add(s1, s2);
       group.visible = false;
@@ -688,7 +830,7 @@ export class BattleRenderer {
         group,
         mat,
         life: 0,
-        maxLife: 0.14,
+        maxLife: 0.15,
       });
     }
 
@@ -779,13 +921,15 @@ export class BattleRenderer {
 
     this.applyStagePalette(snap.stageIndex);
 
-    // 道路＆海面スクロール
+    // 道路＆海面スクロール＋水色防衛ライン脈動
     if (this.roadMat.map) {
       this.roadMat.map.offset.y = -(snap.scrollDistance * 0.085) % 1;
     }
     if (this.waterMat.map) {
       this.waterMat.map.offset.y = -(snap.scrollDistance * 0.025) % 1;
     }
+    this.defenseLineMat.opacity = 0.85 + Math.sin(snap.time * 5) * 0.12;
+    this.defenseGlowMat.opacity = 0.26 + Math.sin(snap.time * 5) * 0.08;
 
     // 斜張橋＆遠景ビル循環
     const bridgeSpan = 32 * 5;
@@ -823,15 +967,21 @@ export class BattleRenderer {
       c.position.z = -52 - i * 24 + ((snap.time * 3.5) % 40);
     }
 
-    // 自機（隊長）＆歩行アニメ＆重装甲＆リコイル＆マズルフラッシュ＆危険状態更新
+    // 自機（隊長）＆歩行アニメ＆重装甲＆上半身・右腕リコイル＆マズルフラッシュ＆危険状態更新
     const isMovingBattle = snap.cameraMode === 'battle' || snap.cameraMode === 'transition';
     const walkPhase = snap.time * 12;
     const stride = isMovingBattle ? Math.sin(walkPhase) : 0;
     const capBob = isMovingBattle ? Math.abs(Math.cos(walkPhase)) * 0.08 : 0;
+    const recoil = snap.cameraMode === 'battle' ? snap.playerShootRecoil : 0;
     this.captainGroup.position.set(snap.playerX, capBob, 0);
     this.captainGroup.rotation.z = Math.max(-0.18, Math.min(0.18, -snap.playerMoveTilt * 0.08));
     this.captainGroup.rotation.y =
-      snap.cameraMode === 'title' ? 0.35 : -snap.aimYaw * 0.55;
+      snap.cameraMode === 'title' ? 0.35 : -snap.aimYaw * 0.72;
+    if (this.captainUpperBody !== this.captainGroup) {
+      this.captainUpperBody.rotation.x = isMovingBattle ? recoil * 0.12 : 0;
+    } else {
+      this.captainGroup.rotation.x = isMovingBattle ? recoil * 0.08 : 0;
+    }
     const tier = snap.cameraMode === 'battle' ? snap.captainEvolutionTier : 0;
     this.captainEvo1.visible = tier >= 1;
     this.captainEvo2.visible = tier >= 2;
@@ -841,12 +991,14 @@ export class BattleRenderer {
     );
     this.captainLeftLeg.rotation.x = stride * 0.55;
     this.captainRightLeg.rotation.x = -stride * 0.55;
-    this.captainLeftArm.rotation.x = -stride * 0.35;
-    this.captainRightArm.rotation.x = snap.muzzleFlash > 0.1 ? -0.18 : stride * 0.18;
-    const baseRecoilZ = this.captainIsGlb ? 0.28 : -0.26;
+    this.captainLeftArm.rotation.x = isMovingBattle ? -0.68 - stride * 0.08 : -stride * 0.35;
+    this.captainRightArm.rotation.x = isMovingBattle
+      ? -0.78 - recoil * 0.28
+      : stride * 0.18;
+    const baseRecoilZ = this.captainIsGlb ? 0.28 : -0.32;
     const recoilDir = this.captainIsGlb ? -1 : 1;
     this.captainWeaponRecoilGroup.position.z =
-      baseRecoilZ + recoilDir * Math.max(snap.muzzleFlash, snap.playerShootRecoil) * 0.1;
+      baseRecoilZ + recoilDir * Math.max(snap.muzzleFlash * 0.75, recoil) * 0.12;
 
     this.captainScarf.rotation.z = Math.sin(snap.time * 10) * 0.14;
     this.captainScarf.rotation.x = 0.08 + Math.cos(snap.time * 8) * 0.06;
@@ -898,9 +1050,9 @@ export class BattleRenderer {
       this.overdriveRing.rotation.z = snap.time * 4;
     }
 
-    // カメラ位置（迫力の近距離パース：タイトルローアングル ↔ 戦闘追従カメラ シームレス補間）
-    this.camBattlePos.set(snap.playerX * 0.22, 7.6, 9.4);
-    this.camBattleLook.set(snap.playerX * 0.16, 0.9, -13.5);
+    // カメラ位置（元ネタ準拠：下端25%付近に自機＋横隊＋水色防衛ラインが収まる見通し構図）
+    this.camBattlePos.set(snap.playerX * 0.25, 11.2, 12.2);
+    this.camBattleLook.set(snap.playerX * 0.16, 0.3, -11.5);
 
     if (snap.cameraMode === 'title') {
       this.camera.position.copy(this.camTitlePos);
@@ -948,11 +1100,17 @@ export class BattleRenderer {
       const phase = snap.time * 11 + i * 0.9;
       const swing = Math.sin(phase);
       const bob = Math.abs(Math.cos(phase)) * 0.07;
+      const sRecoil = isMovingBattle ? Math.max(0, Math.sin(snap.time * 24 + i * 1.4)) : 0;
 
       sModel.root.position.set(s.x, bob, s.z);
       sModel.root.scale.setScalar(sc);
+      sModel.root.rotation.x = -sRecoil * 0.06;
+      sModel.root.rotation.y = -snap.aimYaw * 0.65;
       sModel.leftLeg.rotation.x = swing * 0.55;
       sModel.rightLeg.rotation.x = -swing * 0.55;
+      if (sModel.gunMesh) {
+        sModel.gunMesh.position.z = -0.28 + sRecoil * 0.08;
+      }
 
       const bodyMat =
         s.tier === 'mech' || s.tier === 'elite' || s.rank >= 2
@@ -972,15 +1130,15 @@ export class BattleRenderer {
       if (sModel.headMesh.material !== headMat) sModel.headMesh.material = headMat;
     }
 
-    // 二重構造エネルギー弾幕 InstancedMesh
+    // 極細・加算合成トレーサー弾幕 InstancedMesh
     const bulletCount = Math.min(420, snap.bullets.length);
     this.bulletCoreInstanced.count = bulletCount;
     this.bulletGlowInstanced.count = bulletCount;
     for (let i = 0; i < bulletCount; i++) {
       const b = snap.bullets[i];
       const yaw = Math.atan2(-b.vx, -b.vz);
-      const lenScale = b.isBeam ? b.scale * 2.5 : b.scale * 1.15;
-      const widthScale = b.scale * (b.widthScale ?? 1);
+      const lenScale = b.isBeam ? Math.max(1.2, b.scale * 1.65) : Math.max(0.85, b.scale * 1.05);
+      const widthScale = Math.min(1.6, b.scale * (b.widthScale ?? 1));
 
       this.dummy.position.set(b.x, b.y, b.z);
       this.dummy.rotation.set(0, yaw, 0);
@@ -988,7 +1146,7 @@ export class BattleRenderer {
       this.dummy.updateMatrix();
       this.bulletCoreInstanced.setMatrixAt(i, this.dummy.matrix);
 
-      this.dummy.scale.set(widthScale * 1.15, b.scale * 1.15, lenScale * 1.12);
+      this.dummy.scale.set(widthScale * 1.15, b.scale * 1.15, lenScale * 1.1);
       this.dummy.updateMatrix();
       this.bulletGlowInstanced.setMatrixAt(i, this.dummy.matrix);
       this.tmpColor.set(b.color);
@@ -1029,19 +1187,28 @@ export class BattleRenderer {
       }
 
       const hover = e.kind === 'drone' ? Math.sin(snap.time * 6 + e.id) * 0.25 : 0;
+      const spiderHop = e.kind === 'spider' ? Math.abs(Math.sin(snap.time * 12 + e.id)) * 0.28 : 0;
       const isStatic = e.kind === 'drone' || e.kind === 'barricade' || e.kind === 'barrel';
       const walkPhase = snap.time * 9 + e.id * 0.7;
-      const walkBob = isStatic ? 0 : Math.abs(Math.cos(walkPhase)) * 0.06;
+      const walkBob = isStatic || e.kind === 'spider' ? 0 : Math.abs(Math.cos(walkPhase)) * 0.06;
       const swing = isStatic ? 0 : Math.sin(walkPhase) * 0.5;
 
       const hb = e.hitBounce ?? 0;
-      inst.root.position.set(e.x, e.y + hover + walkBob, e.z);
+      inst.root.position.set(e.x, e.y + hover + spiderHop + walkBob, e.z);
       inst.root.scale.set(
-        e.scale * (1 + hb * 0.18),
-        e.scale * (1 + hb * 0.1),
+        e.scale * (1 + hb * 0.16),
+        e.scale * (1 + hb * 0.08),
         e.scale * (1 - hb * 0.1)
       );
-      inst.root.rotation.z = e.hitFlash > 0.2 ? Math.sin(snap.time * 40) * 0.1 : 0;
+      inst.root.rotation.x = e.kind === 'barricade' ? 0 : -0.22 * e.hitFlash;
+      inst.root.rotation.z =
+        e.hitFlash > 0.2
+          ? Math.sin(snap.time * 40) * 0.1
+          : e.kind === 'spider'
+            ? Math.sin(snap.time * 10 + e.id) * 0.12
+            : e.kind === 'mech'
+              ? Math.sin(snap.time * 4.5 + e.id) * 0.05
+              : 0;
 
       if (inst.leftLeg) inst.leftLeg.rotation.x = swing;
       if (inst.rightLeg) inst.rightLeg.rotation.x = -swing;
@@ -1051,7 +1218,7 @@ export class BattleRenderer {
         for (const r of inst.rotors) r.rotation.z = snap.time * 14;
       }
       if (inst.turret) {
-        inst.turret.rotation.y = Math.sin(snap.time * 2.4 + e.id) * 0.35;
+        inst.turret.rotation.y = Math.atan2(snap.playerX - e.x, Math.max(2.0, -e.z));
       }
       if (inst.coreOrb) {
         const pulse = 1 + Math.sin(snap.time * 10 + e.id) * 0.14;
@@ -1096,18 +1263,19 @@ export class BattleRenderer {
       }
     }
 
-    // 敵の赤いプラズマ放物弾プール同期
+    // 敵の尾を引く赤いエネルギー弾プール同期
     const projCount = Math.min(this.enemyProjMeshes.length, snap.enemyProjectiles.length);
     for (let i = 0; i < this.enemyProjMeshes.length; i++) {
-      const m = this.enemyProjMeshes[i];
+      const grp = this.enemyProjMeshes[i];
       if (i >= projCount) {
-        m.visible = false;
+        grp.visible = false;
         continue;
       }
       const p = snap.enemyProjectiles[i];
-      m.visible = true;
-      m.position.set(p.x, p.y, p.z);
-      m.scale.setScalar(1 + Math.sin(snap.time * 18 + i) * 0.15);
+      grp.visible = true;
+      grp.position.set(p.x, p.y, p.z);
+      grp.lookAt(p.targetX, 0.2, p.targetZ);
+      grp.scale.setScalar(1 + Math.sin(snap.time * 22 + i) * 0.14);
     }
 
     // スコアオーブ InstancedMesh 同期
@@ -1146,9 +1314,10 @@ export class BattleRenderer {
       this.bomberGroup.position.set(Math.sin(snap.time * 4) * 1.2, 8.5, z);
     }
 
-    // パーティクル＆衝撃波＆X字ヒット閃光＆ポップアップ更新
+    // パーティクル＆衝撃波＆X字ヒット閃光＆着弾柱＆ポップアップ更新
     this.updateParticles(dt, snap);
     this.updateShockwavesAndCrosses(dt, snap);
+    this.updateImpactPillars(dt, snap);
     this.updateFloatingPopups(dt, snap);
 
     this.renderer.render(this.scene, this.camera);
@@ -1297,9 +1466,13 @@ export class BattleRenderer {
     for (const [id, bundle] of this.hazardMeshes.entries()) {
       if (!activeIds.has(id)) {
         this.scene.remove(bundle.group);
-        bundle.fillMesh.geometry.dispose();
+        bundle.group.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+        });
         bundle.fillMat.dispose();
         bundle.borderMat.dispose();
+        bundle.progressMat?.dispose();
         this.hazardMeshes.delete(id);
       }
     }
@@ -1311,39 +1484,143 @@ export class BattleRenderer {
         const fillMat = new THREE.MeshBasicMaterial({
           color: '#ef4444',
           transparent: true,
-          opacity: 0.35,
+          opacity: 0.18,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
         const borderMat = new THREE.MeshBasicMaterial({
-          color: '#fca5a5',
+          color: '#ff3b30',
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.95,
           side: THREE.DoubleSide,
         });
-        const geo =
-          h.kind === 'red_circle'
-            ? new THREE.CircleGeometry(h.width * 0.5, 24)
-            : new THREE.PlaneGeometry(h.width, h.length);
-        const fillMesh = new THREE.Mesh(geo, fillMat);
-        fillMesh.rotation.x = -Math.PI / 2;
-        group.add(fillMesh);
+
+        let fillMesh: THREE.Mesh;
+        let progressMesh: THREE.Mesh | undefined;
+        let progressMat: THREE.MeshBasicMaterial | undefined;
+        let arrowTex: THREE.CanvasTexture | undefined;
+
+        if (h.kind === 'safe_lane') {
+          arrowTex = this.textures.getSafeLaneArrowTexture();
+          fillMat.color.set('#ffffff');
+          fillMat.map = arrowTex;
+          fillMat.opacity = 0.85;
+          fillMesh = new THREE.Mesh(new THREE.PlaneGeometry(h.width, h.length), fillMat);
+          fillMesh.rotation.x = -Math.PI / 2;
+          group.add(fillMesh);
+
+          // 左右2本の明るい緑〜シアンの発光境界線
+          borderMat.color.set('#2dd4bf');
+          const lineGeo = new THREE.BoxGeometry(0.14, 0.05, h.length);
+          const leftBorder = new THREE.Mesh(lineGeo, borderMat);
+          leftBorder.position.set(-h.width * 0.5, 0.03, 0);
+          const rightBorder = new THREE.Mesh(lineGeo.clone(), borderMat);
+          rightBorder.position.set(h.width * 0.5, 0.03, 0);
+          group.add(leftBorder, rightBorder);
+        } else if (h.kind === 'premonition_line') {
+          fillMat.color.set('#ffffff');
+          fillMat.map = this.textures.getYellowDashedRectTexture();
+          fillMat.opacity = 0.88;
+          fillMesh = new THREE.Mesh(new THREE.PlaneGeometry(h.width, h.length), fillMat);
+          fillMesh.rotation.x = -Math.PI / 2;
+          group.add(fillMesh);
+        } else if (h.kind === 'red_circle') {
+          const r = h.width * 0.5;
+          fillMesh = new THREE.Mesh(new THREE.CircleGeometry(r, 28), fillMat);
+          fillMesh.rotation.x = -Math.PI / 2;
+          group.add(fillMesh);
+
+          const ringMesh = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, r - 0.16), r, 28), borderMat);
+          ringMesh.rotation.x = -Math.PI / 2;
+          ringMesh.position.y = 0.02;
+          group.add(ringMesh);
+
+          progressMat = new THREE.MeshBasicMaterial({
+            color: '#ef4444',
+            transparent: true,
+            opacity: 0.48,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          });
+          progressMesh = new THREE.Mesh(new THREE.CircleGeometry(r * 0.96, 28), progressMat);
+          progressMesh.rotation.x = -Math.PI / 2;
+          progressMesh.position.y = 0.015;
+          group.add(progressMesh);
+        } else {
+          // red_rect / ultimate：くっきり発光赤枠線 ＋ 内側から満ちていく濃い赤充填ゲージ
+          fillMesh = new THREE.Mesh(new THREE.PlaneGeometry(h.width, h.length), fillMat);
+          fillMesh.rotation.x = -Math.PI / 2;
+          group.add(fillMesh);
+
+          const thick = 0.14;
+          const topB = new THREE.Mesh(new THREE.BoxGeometry(h.width, 0.04, thick), borderMat);
+          topB.position.set(0, 0.025, -h.length * 0.5);
+          const botB = new THREE.Mesh(new THREE.BoxGeometry(h.width, 0.04, thick), borderMat);
+          botB.position.set(0, 0.025, h.length * 0.5);
+          const leftB = new THREE.Mesh(new THREE.BoxGeometry(thick, 0.04, h.length), borderMat);
+          leftB.position.set(-h.width * 0.5, 0.025, 0);
+          const rightB = new THREE.Mesh(new THREE.BoxGeometry(thick, 0.04, h.length), borderMat);
+          rightB.position.set(h.width * 0.5, 0.025, 0);
+          group.add(topB, botB, leftB, rightB);
+
+          progressMat = new THREE.MeshBasicMaterial({
+            color: h.kind === 'ultimate' ? '#dc2626' : '#ef4444',
+            transparent: true,
+            opacity: 0.48,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          });
+          progressMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(h.width * 0.94, h.length * 0.94),
+            progressMat
+          );
+          progressMesh.rotation.x = -Math.PI / 2;
+          progressMesh.position.y = 0.015;
+          group.add(progressMesh);
+        }
+
         this.scene.add(group);
-        bundle = { group, fillMesh, fillMat, borderMat };
+        bundle = {
+          group,
+          kind: h.kind,
+          fillMesh,
+          fillMat,
+          borderMat,
+          progressMesh,
+          progressMat,
+          arrowTex,
+        };
         this.hazardMeshes.set(h.id, bundle);
       }
 
-      bundle.group.position.set(h.x, 0.05, h.z);
-      if (h.kind === 'premonition_line') {
-        bundle.fillMat.color.set('#34d399');
-        bundle.fillMat.opacity = 0.25 + Math.sin(snap.time * 10) * 0.1;
-      } else if (h.kind === 'ultimate') {
-        bundle.fillMat.color.set('#dc2626');
-        bundle.fillMat.opacity = 0.48 + Math.sin(snap.time * 16) * 0.16;
+      bundle.group.position.set(h.x, 0.045, h.z);
+      if (h.kind === 'safe_lane') {
+        if (bundle.arrowTex) {
+          bundle.arrowTex.offset.y = (snap.time * 2.2) % 1;
+        }
+        const pulse = 0.72 + Math.sin(snap.time * 10) * 0.22;
+        bundle.fillMat.opacity = pulse;
+        bundle.borderMat.opacity = 0.88 + Math.sin(snap.time * 8) * 0.12;
+      } else if (h.kind === 'premonition_line') {
+        bundle.fillMat.opacity = Math.sin(snap.time * 18) > 0 ? 0.92 : 0.35;
       } else {
-        const ratio = 1 - Math.max(0, h.countdown / Math.max(0.1, h.maxCountdown));
-        bundle.fillMat.color.set(h.armorPiercing ? '#f97316' : '#ef4444');
-        bundle.fillMat.opacity = 0.22 + ratio * 0.42;
+        const progress = Math.max(
+          0.03,
+          Math.min(1, 1 - Math.max(0, h.countdown) / Math.max(0.1, h.maxCountdown))
+        );
+        const urgent = h.countdown <= 0.35;
+        const blinkOn = !urgent || Math.sin(snap.time * 48) > 0;
+        const baseColor =
+          h.kind === 'ultimate' ? '#dc2626' : h.armorPiercing ? '#f97316' : '#ef4444';
+        bundle.fillMat.color.set(baseColor);
+        bundle.fillMat.opacity = blinkOn ? 0.18 : 0.06;
+        bundle.borderMat.color.set(urgent ? '#fecaca' : '#ff453a');
+        bundle.borderMat.opacity = blinkOn ? 0.98 : 0.32;
+        if (bundle.progressMesh && bundle.progressMat) {
+          bundle.progressMesh.scale.set(progress, progress, 1);
+          bundle.progressMat.color.set(baseColor);
+          bundle.progressMat.opacity = blinkOn ? 0.36 + progress * 0.34 : 0.12;
+        }
       }
     }
   }
@@ -1452,6 +1729,7 @@ export class BattleRenderer {
 
     const safeDummy = (): THREE.Group => new THREE.Group();
     this.captainGroup = glb;
+    this.captainUpperBody = glb.getObjectByName('UpperBody') ?? glb;
     this.captainGroup.position.copy(prevPos);
     this.captainGroup.rotation.copy(prevRot);
 
@@ -1459,7 +1737,38 @@ export class BattleRenderer {
     this.captainWeaponRecoilGroup = glb.getObjectByName('WeaponRecoilGroup') ?? safeDummy();
     this.captainWeaponAnchor = glb.getObjectByName('WeaponAnchor') ?? safeDummy();
     this.captainHeavyArmor = glb.getObjectByName('HeavyArmor') ?? safeDummy();
-    this.captainMuzzleFlash = glb.getObjectByName('MuzzleFlash') ?? safeDummy();
+    const glbFlash = glb.getObjectByName('MuzzleFlash');
+    const starFlash = new THREE.Group();
+    const fMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const cMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sf1 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.09), fMat);
+    const sf2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.09), fMat);
+    const sf3 = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.055, 0.07), cMat);
+    sf3.rotation.z = Math.PI / 4;
+    const sf4 = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.055, 0.07), cMat);
+    sf4.rotation.z = -Math.PI / 4;
+    starFlash.add(sf1, sf2, sf3, sf4);
+    if (glbFlash) {
+      glbFlash.clear();
+      glbFlash.add(starFlash);
+      this.captainMuzzleFlash = glbFlash;
+    } else {
+      starFlash.position.set(0.36, 0.85, 1.0);
+      glb.add(starFlash);
+      this.captainMuzzleFlash = starFlash;
+    }
     this.captainLeftLeg = glb.getObjectByName('LeftLeg') ?? safeDummy();
     this.captainRightLeg = glb.getObjectByName('RightLeg') ?? safeDummy();
     this.captainLeftArm = glb.getObjectByName('LeftArm') ?? safeDummy();
@@ -1513,6 +1822,7 @@ export class BattleRenderer {
         rightLeg: clone.getObjectByName('RightLeg') ?? new THREE.Group(),
         bodyMesh,
         headMesh,
+        gunMesh: clone.getObjectByName('GunMesh') ?? clone.getObjectByName('Weapon') ?? null,
         baseBodyMat: bodyMesh.material as THREE.Material,
         baseHeadMat: headMesh.material as THREE.Material,
       };
@@ -1535,10 +1845,12 @@ export class BattleRenderer {
       const name = mat.name || '';
       let isEmissivePart = false;
 
-      // GLB 内不正 texCoord(-1) による白化を防ぐため、テクスチャをリセットして純PBR発色を確定
-      if (mat.map) {
-        mat.map = null;
-      }
+      // GLB 内不正 texCoord(-1) による白化を防ぐため、テクスチャを全解除して純PBR発色を確定
+      mat.map = null;
+      mat.emissiveMap = null;
+      mat.aoMap = null;
+      mat.metalnessMap = null;
+      mat.roughnessMap = null;
 
       if (bossId === 'giant_claw') {
         if (name.includes('Armor')) {
@@ -1712,6 +2024,31 @@ export class BattleRenderer {
     bundle.leftShieldRing = leftRing;
     bundle.rightShieldRing = rightRing;
 
+    // 左右破壊可能コアの頭上3D個別HPバー
+    const makePartHp = (px: number) => {
+      const grp = new THREE.Group();
+      grp.position.set(px, 3.05, 1.05);
+      const bg = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.5, 0.2),
+        new THREE.MeshBasicMaterial({ color: '#090d16', side: THREE.DoubleSide })
+      );
+      const fill = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.42, 0.13),
+        new THREE.MeshBasicMaterial({ color: '#fb923c', side: THREE.DoubleSide })
+      );
+      fill.position.z = 0.015;
+      grp.add(bg, fill);
+      grp.visible = false;
+      bundle.root.add(grp);
+      return { grp, fill };
+    };
+    const leftHp = makePartHp(-2.55);
+    const rightHp = makePartHp(2.55);
+    bundle.leftPartHpGroup = leftHp.grp;
+    bundle.leftPartHpFill = leftHp.fill;
+    bundle.rightPartHpGroup = rightHp.grp;
+    bundle.rightPartHpFill = rightHp.fill;
+
     // 背面ジェット噴射炎
     const jetMat = new THREE.MeshBasicMaterial({
       color: bossId === 'azure_valkyrie' ? '#38bdf8' : '#fb923c',
@@ -1831,6 +2168,7 @@ export class BattleRenderer {
     }
     if (!snap.boss) {
       this.bossWeakPointGroup.visible = false;
+      this.bossBreakReticle.visible = false;
       return;
     }
 
@@ -1841,13 +2179,26 @@ export class BattleRenderer {
         bundle = this.createBossBundleFromGlb(glbTemplate, snap.boss.id);
       } else {
         const proc = buildBossModel(snap.boss.id);
+        const procTargets: BossEmissiveTarget[] = [];
+        proc.root.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material instanceof THREE.MeshStandardMaterial) {
+            const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
+            procTargets.push({
+              mat,
+              baseColor: mat.color.clone(),
+              baseEmissive: mat.emissive.clone(),
+              baseIntensity: mat.emissiveIntensity,
+              isEmissivePart: mat.emissiveIntensity > 0.5,
+            });
+          }
+        });
         bundle = {
           root: proc.root,
           leftPart: proc.leftPart,
           rightPart: proc.rightPart,
           core: proc.core,
           weaponRig: null,
-          emissiveTargets: [],
+          emissiveTargets: procTargets,
           isGlb: false,
           lastLeftVisible: true,
           lastRightVisible: true,
@@ -1899,6 +2250,24 @@ export class BattleRenderer {
       bundle.rightShieldRing.visible = rightVisible;
       bundle.rightShieldRing.rotation.z = -snap.time * 2.6;
       bundle.rightShieldRing.rotation.y = -Math.sin(snap.time * 1.8) * 0.3;
+    }
+    if (bundle.leftPartHpGroup && bundle.leftPartHpFill) {
+      const showL = leftVisible && Boolean(leftPart) && leftPart!.hpRatio < 0.998;
+      bundle.leftPartHpGroup.visible = showL;
+      if (showL && leftPart) {
+        const r = Math.max(0.02, Math.min(1, leftPart.hpRatio));
+        bundle.leftPartHpFill.scale.x = r;
+        bundle.leftPartHpFill.position.x = -0.71 * (1 - r);
+      }
+    }
+    if (bundle.rightPartHpGroup && bundle.rightPartHpFill) {
+      const showR = rightVisible && Boolean(rightPart) && rightPart!.hpRatio < 0.998;
+      bundle.rightPartHpGroup.visible = showR;
+      if (showR && rightPart) {
+        const r = Math.max(0.02, Math.min(1, rightPart.hpRatio));
+        bundle.rightPartHpFill.scale.x = r;
+        bundle.rightPartHpFill.position.x = -0.71 * (1 - r);
+      }
     }
     if (bundle.auraRing) {
       bundle.auraRing.rotation.y = -snap.time * 0.9;
@@ -1955,6 +2324,21 @@ export class BattleRenderer {
         target.mat.emissive.copy(target.baseEmissive);
         target.mat.emissiveIntensity = target.baseIntensity;
       }
+    }
+
+    // コア破壊／シールド崩壊時の大きな白い照準レティクル「◎＋×」
+    const showBreakReticle =
+      !isDying && (snap.boss.brokenState || snap.boss.shieldsRemaining === 0);
+    this.bossBreakReticle.visible = showBreakReticle;
+    if (showBreakReticle) {
+      this.bossBreakReticle.position.set(
+        snap.boss.x,
+        2.05 + Math.sin(snap.time * 2.2) * 0.18,
+        snap.boss.z + 2.1
+      );
+      const rScale = 3.1 + Math.sin(snap.time * 12) * 0.25;
+      this.bossBreakReticle.scale.set(rScale, rScale, 1);
+      (this.bossBreakReticle.material as THREE.SpriteMaterial).rotation = snap.time * 0.85;
     }
 
     // 3D空間上の金色弱点ターゲットリング
@@ -2080,6 +2464,37 @@ export class BattleRenderer {
       const t = c.life / c.maxLife;
       c.group.scale.setScalar(0.95 + t * 0.55);
       c.mat.opacity = 1 - t;
+    }
+  }
+
+  private updateImpactPillars(dt: number, snap: FrameSnapshot): void {
+    for (const ev of snap.impactPillars) {
+      const slot = this.impactPillars.find((p) => !p.active);
+      if (!slot) break;
+      slot.active = true;
+      slot.life = 0;
+      slot.baseRadius = Math.max(0.75, ev.radius);
+      slot.baseHeight = ev.height ?? 11;
+      slot.outerMat.color.set(ev.color);
+      slot.group.position.set(ev.x, 0.02, ev.z);
+      slot.group.scale.set(slot.baseRadius, slot.baseHeight, slot.baseRadius);
+      slot.group.visible = true;
+    }
+
+    for (const p of this.impactPillars) {
+      if (!p.active) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        p.group.visible = false;
+        continue;
+      }
+      const t = p.life / p.maxLife;
+      const radialScale = p.baseRadius * (1.1 - t * 0.65);
+      const heightScale = p.baseHeight * (1 - t * 0.25);
+      p.group.scale.set(radialScale, heightScale, radialScale);
+      p.outerMat.opacity = 0.68 * (1 - t);
+      p.innerMat.opacity = 0.94 * (1 - t);
     }
   }
 

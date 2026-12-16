@@ -19,12 +19,21 @@ export interface ActiveHazard {
 
 export interface DodgeUpdateResult {
   justDodges: number;
+  normalDodges: number;
   overdriveTriggered: boolean;
   damageTaken: number;
   armorBroken: number;
   wasHit: boolean;
   hitByUltimate: boolean;
   safeGuideText: string | null;
+  impacts: Array<{
+    x: number;
+    z: number;
+    width: number;
+    length: number;
+    kind: 'red_rect' | 'red_circle' | 'ultimate';
+    isUltimate: boolean;
+  }>;
 }
 
 export class DodgeSystem {
@@ -49,6 +58,7 @@ export class DodgeSystem {
     armorPiercing?: boolean;
     isUltimate?: boolean;
     side?: LaneSide;
+    withSafeLane?: boolean;
   }): number {
     const id = this.nextHazardId++;
     this.hazards.push({
@@ -67,6 +77,29 @@ export class DodgeSystem {
       justDodgeChecked: false,
       side: params.side,
     });
+
+    const shouldSpawnSafe =
+      params.withSafeLane ?? (Math.abs(params.x) >= 0.8 && params.width >= 3.0);
+    if (shouldSpawnSafe) {
+      const safeX = params.x < 0 ? (params.isUltimate ? 3.2 : 2.4) : params.isUltimate ? -3.2 : -2.4;
+      const safeW = params.isUltimate ? 2.6 : 4.2;
+      this.hazards.push({
+        id: this.nextHazardId++,
+        kind: 'safe_lane',
+        x: safeX,
+        z: params.z ?? 0,
+        width: safeW,
+        length: params.length,
+        damage: 0,
+        countdown: params.countdown,
+        maxCountdown: params.countdown,
+        armorPiercing: false,
+        isUltimate: false,
+        playerWasInside: false,
+        justDodgeChecked: false,
+        side: safeX < 0 ? 'left' : 'right',
+      });
+    }
     return id;
   }
 
@@ -116,6 +149,15 @@ export class DodgeSystem {
     });
   }
 
+  getEscapeDirection(playerX: number, h: ActiveHazard): -1 | 1 {
+    if ((h.kind === 'red_rect' || h.kind === 'ultimate') && Math.abs(h.x) >= 0.8 && h.width >= 3.0) {
+      return h.x > 0 ? -1 : 1;
+    }
+    if (h.x > 2.8) return -1;
+    if (h.x < -2.8) return 1;
+    return h.x <= playerX ? 1 : -1;
+  }
+
   isPointInsideHazard(playerX: number, playerZ: number, h: ActiveHazard): boolean {
     if (h.kind === 'safe_lane' || h.kind === 'premonition_line') return false;
     if (h.kind === 'red_circle') {
@@ -157,12 +199,14 @@ export class DodgeSystem {
 
     const result: DodgeUpdateResult = {
       justDodges: 0,
+      normalDodges: 0,
       overdriveTriggered: false,
       damageTaken: 0,
       armorBroken: 0,
       wasHit: false,
       hitByUltimate: false,
       safeGuideText: null,
+      impacts: [],
     };
 
     const windowThreshold = this.baseJustDodgeWindow + options.dodgeGraceBonus;
@@ -176,7 +220,8 @@ export class DodgeSystem {
         const inside = this.isPointInsideHazard(playerX, 0, h);
         if (inside) {
           h.playerWasInside = true;
-          const dirLabel = h.x <= playerX ? '右へ回避 →' : '← 左へ回避';
+          const dir = this.getEscapeDirection(playerX, h);
+          const dirLabel = dir > 0 ? '右へ回避 →' : '← 左へ回避';
           result.safeGuideText = `${h.isUltimate ? '必殺技予告' : '危険エリア'} ${Math.max(0, h.countdown).toFixed(1)}秒 ${dirLabel}`;
         } else if (
           h.playerWasInside &&
@@ -201,6 +246,17 @@ export class DodgeSystem {
       }
 
       // 着弾判定
+      if (h.kind === 'red_rect' || h.kind === 'red_circle' || h.kind === 'ultimate') {
+        result.impacts.push({
+          x: h.x,
+          z: h.z,
+          width: h.width,
+          length: h.length,
+          kind: h.kind,
+          isUltimate: h.isUltimate,
+        });
+      }
+
       if (h.damage > 0 && this.isPointInsideHazard(playerX, 0, h)) {
         const hitOutcome = this.applyIncomingHit({
           rawDamage: h.damage,
@@ -217,6 +273,12 @@ export class DodgeSystem {
         result.damageTaken += hitOutcome.hpDamage;
         result.wasHit = true;
         if (h.isUltimate) result.hitByUltimate = true;
+      } else if (
+        (h.kind === 'red_rect' || h.kind === 'red_circle' || h.kind === 'ultimate') &&
+        h.playerWasInside &&
+        !h.justDodgeChecked
+      ) {
+        result.normalDodges += 1;
       }
     }
 

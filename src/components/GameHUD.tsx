@@ -135,6 +135,28 @@ export function GameHUD() {
                   );
                 })}
               </div>
+              {hud.bossHud.parts && hud.bossHud.parts.length > 0 && (
+                <div className="mt-1 grid w-full grid-cols-2 gap-1.5">
+                  {hud.bossHud.parts.map((part) => (
+                    <div key={part.side} className="flex flex-col gap-0.5">
+                      <div className="flex items-center justify-between text-[9px] font-bold">
+                        <span className="truncate text-slate-200">{part.name}</span>
+                        <span className={part.destroyed ? 'text-rose-400' : 'text-amber-300'}>
+                          {part.destroyed ? '破壊' : `${Math.ceil(part.hpRatio * 100)}%`}
+                        </span>
+                      </div>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-slate-900/90">
+                        <div
+                          className={`h-full transition-all duration-100 ${
+                            part.destroyed ? 'bg-rose-700/50' : 'bg-orange-400'
+                          }`}
+                          style={{ width: `${part.destroyed ? 0 : Math.max(0, Math.min(100, part.hpRatio * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {hud.bossHud.guideText && (
                 <div className="mt-1 text-center text-[10px] font-bold text-amber-200">
                   {hud.bossHud.guideText}
@@ -267,26 +289,25 @@ export function GameHUD() {
         </div>
       </div>
 
-      {/* 中央通知・危機警告・途中遭遇 */}
-      <div className="my-auto flex flex-col items-center gap-2">
-        {(hud.leftCrisisRemaining !== null || hud.rightCrisisRemaining !== null) && (
+      {/* 中央通知・危機警告・途中遭遇（優先度制御で最大1件表示） */}
+      <div className="my-auto flex flex-col items-center gap-1.5">
+        {hud.leftCrisisRemaining !== null || hud.rightCrisisRemaining !== null ? (
           <div className="rounded border border-rose-400 bg-rose-950/90 px-4 py-1.5 text-center text-xs font-black text-rose-200 shadow-lg">
             {hud.leftCrisisRemaining !== null &&
               `左レーン危機! 残り ${hud.leftCrisisRemaining.toFixed(1)}秒 (左滞在1秒 / 3体撃破で危機解除)`}
             {hud.rightCrisisRemaining !== null &&
               `右レーン危機! 残り ${hud.rightCrisisRemaining.toFixed(1)}秒 (右滞在1秒 / 3体撃破で危機解除)`}
           </div>
-        )}
-        {hud.activeEncounterText && (
+        ) : hud.activeEncounterText ? (
           <div className="rounded border border-amber-300 bg-slate-950/85 px-4 py-1 text-xs font-black text-amber-300">
             {hud.activeEncounterText}
           </div>
-        )}
+        ) : null}
       </div>
 
       {/* 下段エリア */}
       <div className="flex flex-col gap-1.5">
-        {/* ゲート獲得プレビュー帯 & レーン警告 */}
+        {/* ゲート獲得プレビュー帯 */}
         {hud.gatePreview && (
           <div
             className={`mx-auto flex items-center gap-2 rounded border px-3 py-1 text-xs font-black shadow-lg ${
@@ -304,14 +325,8 @@ export function GameHUD() {
           </div>
         )}
 
-        {hud.laneWarningText && !hud.centerAlert && (
-          <div className="mx-auto rounded border border-orange-400/60 bg-orange-950/85 px-3.5 py-1 text-[11px] font-black text-orange-200">
-            {hud.laneWarningText}
-          </div>
-        )}
-
-        {/* 中央下バナー */}
-        {hud.centerAlert && (
+        {/* 中央下バナー（centerAlert 優先、なければレーン警告） */}
+        {hud.centerAlert ? (
           <div
             className={`mx-auto flex items-center gap-3 border-x-4 px-5 py-1.5 text-center shadow-lg ${
               hud.centerAlert.tone === 'warning'
@@ -340,7 +355,13 @@ export function GameHUD() {
               )}
             </div>
           </div>
-        )}
+        ) : hud.laneWarningText &&
+          hud.leftCrisisRemaining === null &&
+          hud.rightCrisisRemaining === null ? (
+          <div className="mx-auto rounded border border-orange-400/60 bg-orange-950/85 px-3.5 py-1 text-[11px] font-black text-orange-200">
+            {hud.laneWarningText}
+          </div>
+        ) : null}
 
         <div className="flex items-end justify-between gap-2">
           {/* 左下: 所持装備・ミニカード・連携タグ */}

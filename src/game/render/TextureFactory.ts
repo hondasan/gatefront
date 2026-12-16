@@ -233,32 +233,32 @@ export class TextureFactory {
   }
 
   getPlayerMarkerTexture(danger: boolean = false): THREE.CanvasTexture {
-    const key = `player_marker_you_${danger ? 'danger' : 'normal'}`;
+    const key = `player_marker_self_${danger ? 'danger' : 'normal'}`;
     const existing = this.staticCache.get(key);
     if (existing) return existing;
 
-    const { canvas, ctx } = createCanvas2D(144, 96);
+    const { canvas, ctx } = createCanvas2D(128, 96);
     if (ctx) {
-      ctx.clearRect(0, 0, 144, 96);
+      ctx.clearRect(0, 0, 128, 96);
       // 逆台形バナー（通常=黄色、危険時=赤色）
       ctx.fillStyle = danger ? '#ef4444' : '#fde047';
-      ctx.strokeStyle = danger ? '#fecaca' : '#0f172a';
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = danger ? '#ffffff' : '#0f172a';
+      ctx.lineWidth = 6;
       ctx.beginPath();
-      ctx.moveTo(10, 10);
-      ctx.lineTo(134, 10);
-      ctx.lineTo(110, 68);
-      ctx.lineTo(72, 86);
-      ctx.lineTo(34, 68);
+      ctx.moveTo(16, 10);
+      ctx.lineTo(112, 10);
+      ctx.lineTo(96, 66);
+      ctx.lineTo(64, 86);
+      ctx.lineTo(32, 66);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = danger ? '#ffffff' : '#0f172a';
-      ctx.font = '900 32px sans-serif';
+      ctx.font = '900 42px "Hiragino Kaku Gothic ProN", "Meiryo", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(danger ? 'DANGER' : 'YOU', 72, 41);
+      ctx.fillText('自', 64, 41);
     }
 
     const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
@@ -440,21 +440,34 @@ export class TextureFactory {
 
       // 下段: 赤ゲート・ジャックポットゲートのみ専用プログレスゲージを描画
       if (visualType === 'red') {
-        ctx.font = '900 28px sans-serif';
+        ctx.font = '900 26px sans-serif';
         ctx.lineWidth = 6;
         ctx.strokeStyle = '#040812';
         ctx.strokeText('撃って反転!', 256, 266);
         ctx.fillStyle = '#fde047';
         ctx.fillText('撃って反転!', 256, 266);
 
-        const segments = 8;
-        const segW = 46;
-        const gap = 8;
-        const startX = 44;
-        const filledSegs = Math.round(invertProgress * segments);
-        for (let i = 0; i < segments; i++) {
-          ctx.fillStyle = i < filledSegs ? '#38bdf8' : 'rgba(6, 13, 26, 0.9)';
-          ctx.fillRect(startX + i * (segW + gap), 296, segW, 26);
+        // くっきり視認できる黄色い射撃反転プログレスバー
+        const barX = 42;
+        const barY = 294;
+        const barW = 428;
+        const barH = 30;
+        ctx.fillStyle = 'rgba(6, 13, 26, 0.94)';
+        ctx.fillRect(barX, barY, barW, barH);
+        const fillW = Math.max(0, Math.min(1, invertProgress)) * (barW - 8);
+        if (fillW > 0) {
+          const barGrad = ctx.createLinearGradient(barX + 4, 0, barX + barW - 4, 0);
+          barGrad.addColorStop(0, '#facc15');
+          barGrad.addColorStop(1, '#fef08a');
+          ctx.fillStyle = barGrad;
+          ctx.fillRect(barX + 4, barY + 4, fillW, barH - 8);
+        }
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(barX, barY, barW, barH);
+        ctx.fillStyle = 'rgba(6, 13, 26, 0.72)';
+        for (let i = 1; i < 8; i++) {
+          ctx.fillRect(barX + (barW / 8) * i - 2, barY + 2, 4, barH - 4);
         }
       } else if (visualType === 'jackpot') {
         ctx.font = '900 26px sans-serif';
@@ -518,6 +531,121 @@ export class TextureFactory {
     tex.magFilter = THREE.LinearFilter;
     tex.colorSpace = THREE.SRGBColorSpace;
     this.popupCache.set(key, tex);
+    return tex;
+  }
+
+  getSafeLaneArrowTexture(): THREE.CanvasTexture {
+    const key = 'safe_lane_arrows';
+    const existing = this.staticCache.get(key);
+    if (existing) return existing;
+
+    const { canvas, ctx } = createCanvas2D(256, 256);
+    if (ctx) {
+      ctx.clearRect(0, 0, 256, 256);
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+      ctx.fillRect(0, 0, 256, 256);
+
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const cy of [46, 132, 218]) {
+        ctx.strokeStyle = 'rgba(6, 78, 59, 0.65)';
+        ctx.lineWidth = 20;
+        ctx.beginPath();
+        ctx.moveTo(58, cy - 28);
+        ctx.lineTo(128, cy + 18);
+        ctx.lineTo(198, cy - 28);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 11;
+        ctx.beginPath();
+        ctx.moveTo(58, cy - 28);
+        ctx.lineTo(128, cy + 18);
+        ctx.lineTo(198, cy - 28);
+        ctx.stroke();
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 3.2);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.staticCache.set(key, tex);
+    return tex;
+  }
+
+  getYellowDashedRectTexture(): THREE.CanvasTexture {
+    const key = 'yellow_dashed_rect';
+    const existing = this.staticCache.get(key);
+    if (existing) return existing;
+
+    const { canvas, ctx } = createCanvas2D(256, 512);
+    if (ctx) {
+      ctx.clearRect(0, 0, 256, 512);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.10)';
+      ctx.fillRect(10, 10, 236, 492);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 10;
+      ctx.setLineDash([34, 20]);
+      ctx.strokeRect(12, 12, 232, 488);
+      ctx.setLineDash([]);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.staticCache.set(key, tex);
+    return tex;
+  }
+
+  getBreakReticleTexture(): THREE.CanvasTexture {
+    const key = 'boss_break_reticle';
+    const existing = this.staticCache.get(key);
+    if (existing) return existing;
+
+    const { canvas, ctx } = createCanvas2D(256, 256);
+    if (ctx) {
+      ctx.clearRect(0, 0, 256, 256);
+      // 黒縁取りで背景を問わずくっきり見える「◎＋×」照準レティクル
+      const drawReticle = (color: string, width: number) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.arc(128, 128, 92, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(128, 128, 52, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 斜め × クロス
+        ctx.beginPath();
+        ctx.moveTo(56, 56);
+        ctx.lineTo(200, 200);
+        ctx.moveTo(200, 56);
+        ctx.lineTo(56, 200);
+        ctx.stroke();
+
+        // 上下左右の外周目盛り
+        ctx.beginPath();
+        ctx.moveTo(128, 12);
+        ctx.lineTo(128, 44);
+        ctx.moveTo(128, 212);
+        ctx.lineTo(128, 244);
+        ctx.moveTo(12, 128);
+        ctx.lineTo(44, 128);
+        ctx.moveTo(212, 128);
+        ctx.lineTo(244, 128);
+        ctx.stroke();
+      };
+
+      drawReticle('rgba(2, 6, 23, 0.85)', 16);
+      drawReticle('#ffffff', 9);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.staticCache.set(key, tex);
     return tex;
   }
 

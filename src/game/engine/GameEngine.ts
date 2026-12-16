@@ -9,6 +9,7 @@ import type {
   GameScreenMode,
   HitCrossEvent,
   HudState,
+  ImpactPillarEvent,
   ParticleBurstEvent,
   ShockwaveEvent,
   UpgradeCardDef,
@@ -97,14 +98,17 @@ export class GameEngine {
   private lastCaptainEvoTier: 0 | 1 | 2 | 3 = 0;
 
   private alertTimer = 0;
+  private alertPriority = 0;
   private centerAlert: HudState['centerAlert'] = null;
   private muzzleFlashTimer = 0;
+  private shootRecoilTimer = 0;
   private statToasts: Array<{ id: number; text: string; tone: 'mint' | 'gold' | 'warn'; ttl: number }> = [];
   private nextToastId = 1;
   private pendingBursts: ParticleBurstEvent[] = [];
   private pendingShockwaves: ShockwaveEvent[] = [];
   private pendingHitCrosses: HitCrossEvent[] = [];
   private pendingFloatingTexts: FloatingTextEvent[] = [];
+  private pendingImpactPillars: ImpactPillarEvent[] = [];
   private cameraShake = 0;
   private screenFlash: { tone: 'damage' | 'cyan' | 'gold'; ttl: number; maxTtl: number } | null = null;
   private gateStepCombo = 0;
@@ -238,8 +242,11 @@ export class GameEngine {
     this.bossSystem.activeBoss = null;
     this.enemyProjectiles = [];
     this.pendingFloatingTexts = [];
+    this.pendingImpactPillars = [];
     this.cameraShake = 0;
     this.screenFlash = null;
+    this.shootRecoilTimer = 0;
+    this.alertPriority = 0;
     this.gateStepCombo = 0;
     this.feverGauge = 0;
     this.feverTimer = 0;
@@ -337,8 +344,11 @@ export class GameEngine {
     this.input.reset();
     this.input.syncPlayerX(this.playerX);
     this.pendingFloatingTexts = [];
+    this.pendingImpactPillars = [];
     this.cameraShake = 0;
     this.screenFlash = null;
+    this.shootRecoilTimer = 0;
+    this.alertPriority = 0;
     this.gateStepCombo = 0;
     this.feverGauge = 0;
     this.feverTimer = 0;
@@ -385,8 +395,11 @@ export class GameEngine {
     this.bossSystem.activeBoss = null;
     this.enemyProjectiles = [];
     this.pendingFloatingTexts = [];
+    this.pendingImpactPillars = [];
     this.cameraShake = 0;
     this.screenFlash = null;
+    this.shootRecoilTimer = 0;
+    this.alertPriority = 0;
     this.gateStepCombo = 0;
     this.feverGauge = 0;
     this.feverTimer = 0;
@@ -504,12 +517,14 @@ export class GameEngine {
     }
 
     this.upgradeSystem.state.chestCount += 1;
+    this.gateSystem.queueBossRewardGates(3);
     this.saveRunSnapshot();
 
     this.chestChoices = [];
     this.screenMode = 'playing';
     this.audio.setBgmScene('battle');
     gameStore.setChestModal([], 0);
+    this.showAlert('報酬区間: 装備ゲート連続展開!', 'gold', '副武器・召喚・装甲・特殊弾から選択せよ', 2);
     this.emitHud();
   }
 
@@ -546,7 +561,10 @@ export class GameEngine {
     this.totalTime += dt;
     if (this.alertTimer > 0) {
       this.alertTimer = Math.max(0, this.alertTimer - dt);
-      if (this.alertTimer <= 0) this.centerAlert = null;
+      if (this.alertTimer <= 0) {
+        this.centerAlert = null;
+        this.alertPriority = 0;
+      }
     }
     if (this.manualSupportVisualTimer > 0) {
       this.manualSupportVisualTimer = Math.max(0, this.manualSupportVisualTimer - dt);
@@ -556,6 +574,9 @@ export class GameEngine {
     }
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
+    }
+    if (this.shootRecoilTimer > 0) {
+      this.shootRecoilTimer = Math.max(0, this.shootRecoilTimer - dt * 12);
     }
     if (this.cameraShake > 0) {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 2.8);
@@ -610,7 +631,7 @@ export class GameEngine {
     this.playerX = this.input.computeNextX(this.playerX, dt, moveSpeed);
 
     const bossActive = this.bossSystem.activeBoss !== null;
-    const scrollSpeed = bossActive ? 5.5 : 10.8;
+    const scrollSpeed = bossActive ? 4.8 : 7.8;
     const distDelta = scrollSpeed * dt;
     this.scrollDistance += distDelta;
     if (!bossActive) {
@@ -654,7 +675,7 @@ export class GameEngine {
           kind: g.isElite ? 'tank' : 'barricade',
           x: g.x,
           z: g.z,
-          vz: g.isElite ? 8.6 : 9.4,
+          vz: g.isElite ? 7.4 : 7.8,
           maxHp: Math.round((g.isElite ? 175 : 95) * (1 + (this.tier - 1) * 0.42)),
           isElite: g.isElite,
           scoreValue: g.isElite ? 420 : 185,
@@ -677,11 +698,11 @@ export class GameEngine {
       const boss = this.bossSystem.spawnBoss(this.bossKills, this.tier);
       this.audio.setBgmScene('boss');
       this.audio.playAlert();
-      this.showAlert(`BOSS 接近: ${boss.def.name}`, 'warning', boss.def.title);
+      this.showAlert(`BOSS 接近: ${boss.def.name}`, 'warning', boss.def.title, 2);
     }
 
     // 敵・途中遭遇スポーン＆更新
-    this.encounterSystem.updateSpawning(dt, this.tier, bossActive, this.rng);
+    this.encounterSystem.updateSpawning(dt, this.tier, bossActive, this.rng, this.distance);
     const encOutcome = this.encounterSystem.update(dt, this.playerX, this.tier, scrollSpeed);
 
     for (const leak of encOutcome.leakedEnemies) {
@@ -694,7 +715,9 @@ export class GameEngine {
         this.audio.playAlert();
         this.showAlert(
           `${leak.side === 'left' ? '左レーン' : '右レーン'}防衛危機! 4.5秒以内に危機解除せよ`,
-          'warning'
+          'warning',
+          undefined,
+          3
         );
       }
     }
@@ -780,7 +803,7 @@ export class GameEngine {
         color: '#fb923c',
         maxRadius: 4.5,
       });
-      this.spawnScoreOrbs(ex.x, ex.z, 7, 150, 2.0);
+      this.spawnScoreOrbs(ex.x, ex.z, 7, 150, 0.8);
     }
     if (bossOutcome.defeated) {
       this.bossKills += 1;
@@ -792,7 +815,7 @@ export class GameEngine {
       this.loop.triggerHitStop(0.06, 0.08);
       this.triggerScreenFlash('gold', 0.35);
       this.audio.setBgmScene('battle');
-      this.showAlert('ボス撃破! ゴールド宝箱を回収せよ', 'gold', '成長ポイント +4');
+      this.showAlert('ボス撃破! ゴールド宝箱を回収せよ', 'gold', '成長ポイント +4', 2);
     }
 
     // 戦闘・射撃更新
@@ -808,6 +831,17 @@ export class GameEngine {
       this.rng,
       feverActive
     );
+    if (combatOutcome.mainWeaponFired) {
+      this.shootRecoilTimer = 1.0;
+      this.pendingBursts.push({
+        x: this.playerX + 0.36,
+        y: 0.88,
+        z: -1.05,
+        color: '#fef08a',
+        count: 2,
+        speed: 5.5,
+      });
+    }
     if (combatOutcome.shotsFired > 0) {
       this.muzzleFlashTimer = 0.08;
       this.audio.playShot(
@@ -828,16 +862,16 @@ export class GameEngine {
       this.addCameraShake(0.45);
       this.loop.triggerHitStop(0.05, 0.12);
       this.triggerScreenFlash('cyan', 0.26);
-      this.addFeverGauge(12 * combatOutcome.gatesInverted);
+      this.addFeverGauge(5 * combatOutcome.gatesInverted);
       this.score += Math.round(350 * combatOutcome.gatesInverted * this.bonusScoreMul * feverScoreMul);
-      this.showAlert('赤ゲート反転 成功!', 'safe', 'マイナスゲートがプラス強化へ変化!');
+      this.showAlert('赤ゲート反転 成功!', 'safe', 'マイナスゲートがプラス強化へ変化!', 1);
       this.emitHud();
     }
     if (combatOutcome.barrelExplosions > 0) {
       this.audio.playExplosion(combatOutcome.barrelExplosions);
       this.addCameraShake(0.65);
       this.loop.triggerHitStop(0.04, 0.15);
-      this.addFeverGauge(8 * combatOutcome.barrelExplosions);
+      this.addFeverGauge(3 * combatOutcome.barrelExplosions);
     }
     if (combatOutcome.bossPartsBroken.length > 0) {
       this.audio.playBossBreak();
@@ -854,7 +888,7 @@ export class GameEngine {
           scale: 1.45,
         });
       }
-      this.showAlert(`部位破壊: ${combatOutcome.bossPartsBroken[0]}`, 'gold', 'シールド崩壊・与ダメージUP');
+      this.showAlert(`部位破壊: ${combatOutcome.bossPartsBroken[0]}`, 'gold', 'シールド崩壊・与ダメージ1.6倍', 2);
     }
     if (combatOutcome.healFromMedic > 0) {
       this.hp = Math.min(this.maxHp, this.hp + combatOutcome.healFromMedic);
@@ -865,7 +899,7 @@ export class GameEngine {
 
     for (const kp of combatOutcome.killedPositions) {
       const orbCount = kp.isElite ? 5 : kp.isBarrel ? 4 : 1;
-      this.spawnScoreOrbs(kp.x, kp.z, orbCount, kp.isElite ? 60 : 35, kp.isElite ? 2.5 : 1.5);
+      this.spawnScoreOrbs(kp.x, kp.z, orbCount, kp.isElite ? 60 : 35, kp.isElite ? 1.0 : 0.6);
     }
 
     for (const k of combatOutcome.kills) {
@@ -874,7 +908,7 @@ export class GameEngine {
         100,
         this.supportCharge + k.support * stats.supportChargeMul
       );
-      this.addFeverGauge(k.isElite ? 10 : 2.8);
+      this.addFeverGauge(k.isElite ? 4.0 : 1.1);
       this.audio.playKill(this.combatSystem.combo);
       if (k.isElite) {
         this.addCameraShake(0.28);
@@ -883,7 +917,7 @@ export class GameEngine {
       const relieved = this.defenseSystem.recordEnemyKill(k.side, k.isElite);
       if (relieved) {
         this.score += 320;
-        this.showAlert('防衛ライン 危機解除!', 'safe');
+        this.showAlert('防衛ライン 危機解除!', 'safe', undefined, 2);
       }
     }
 
@@ -949,11 +983,11 @@ export class GameEngine {
     for (const side of laneRes.misstepTriggeredSides) {
       this.audio.playAlert();
       const safeDir = side === 'left' ? '→ 右レーンへ避難' : '← 左レーンへ避難';
-      this.showAlert(`${side === 'left' ? '左レーン' : '右レーン'} 防衛突破! 1.8秒後に反撃`, 'warning', safeDir);
+      this.showAlert(`${side === 'left' ? '左レーン' : '右レーン'} 防衛突破! 1.8秒後に反撃`, 'warning', safeDir, 3);
       this.dodgeSystem.spawnRectHazard({
-        x: side === 'left' ? -2.35 : 2.35,
+        x: side === 'left' ? -2.1 : 2.1,
         z: 0,
-        width: 4.5,
+        width: 5.2,
         length: 14,
         damage: 32 + this.tier * 4,
         countdown: this.defenseSystem.misstepDelay,
@@ -962,7 +996,7 @@ export class GameEngine {
       });
     }
 
-    // 危険エリア・ジャスト回避・オーバードライブ
+    // 危険エリア・ジャスト回避・オーバードライブ・着弾柱演出
     const dodgeOutcome = this.dodgeSystem.update(dt, this.playerX, {
       dodgeGraceBonus: stats.dodgeGraceBonus + this.dodgeGraceBonus,
       overdriveDurationBonus: this.overdriveDurationBonus,
@@ -972,17 +1006,61 @@ export class GameEngine {
       maxHp: this.maxHp,
       tier: this.tier,
     });
+    for (const imp of dodgeOutcome.impacts) {
+      const impactColor = imp.isUltimate ? '#dc2626' : '#ef4444';
+      this.pendingImpactPillars.push({
+        x: imp.x,
+        z: imp.z,
+        radius: imp.kind === 'red_circle' ? imp.width * 0.45 : Math.min(1.6, imp.width * 0.32),
+        color: impactColor,
+        height: imp.isUltimate ? 16 : 11,
+      });
+      this.pendingShockwaves.push({
+        x: imp.x,
+        z: imp.z,
+        color: impactColor,
+        maxRadius: Math.max(2.2, imp.width * 0.65),
+      });
+      this.pendingBursts.push({
+        x: imp.x,
+        y: 0.6,
+        z: imp.z,
+        color: '#fb923c',
+        count: 10,
+        speed: 7.5,
+      });
+      this.addCameraShake(imp.isUltimate ? 0.65 : 0.28);
+    }
+    if (dodgeOutcome.normalDodges > 0) {
+      this.score += 80 * dodgeOutcome.normalDodges * feverScoreMul;
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.1,
+        z: 0,
+        text: 'DODGE!',
+        color: '#34d399',
+        scale: 0.95,
+      });
+    }
     if (dodgeOutcome.justDodges > 0) {
       this.score += 240 * dodgeOutcome.justDodges * feverScoreMul;
-      this.addFeverGauge(15 * dodgeOutcome.justDodges);
+      this.addFeverGauge(6 * dodgeOutcome.justDodges);
       this.loop.triggerSlowMotion(0.34, 0.38);
       this.audio.playDodgeSlow();
-      this.showAlert('ジャスト回避! +240', 'overdrive', 'スローモーション発動');
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.35,
+        z: 0,
+        text: 'JUST DODGE!',
+        color: '#22d3ee',
+        scale: 1.35,
+      });
+      this.showAlert('JUST DODGE! +240', 'overdrive', 'スローモーション発動', 2);
     }
     if (dodgeOutcome.overdriveTriggered) {
       this.audio.playOverdrive();
       this.triggerScreenFlash('cyan', 0.3);
-      this.showAlert('オーバードライブ発動! 連射UP', 'overdrive', 'ジャスト回避3連続達成!');
+      this.showAlert('オーバードライブ発動! 連射UP', 'overdrive', 'ジャスト回避3連続達成!', 2);
     }
     if (dodgeOutcome.wasHit) {
       this.armor = Math.max(0, this.armor - dodgeOutcome.armorBroken);
@@ -1052,7 +1130,7 @@ export class GameEngine {
       this.audio.playJackpot();
       this.triggerScreenFlash('gold', 0.38);
       this.addCameraShake(0.55);
-      this.addFeverGauge(14);
+      this.addFeverGauge(6);
       this.pendingShockwaves.push({
         x: this.playerX,
         z: 0,
@@ -1260,10 +1338,15 @@ export class GameEngine {
   private showAlert(
     text: string,
     tone: NonNullable<HudState['centerAlert']>['tone'],
-    subText?: string
+    subText?: string,
+    priority: number = 1
   ): void {
+    if (this.alertTimer > 0 && priority < this.alertPriority) {
+      return;
+    }
     this.centerAlert = { text, tone, subText };
-    this.alertTimer = 2.6;
+    this.alertPriority = priority;
+    this.alertTimer = priority >= 3 ? 2.2 : priority === 2 ? 1.9 : 1.4;
   }
 
   private addFeverGauge(amount: number): void {
@@ -1352,8 +1435,8 @@ export class GameEngine {
 
   private pushToast(text: string, tone: 'mint' | 'gold' | 'warn'): void {
     this.statToasts = [
-      ...this.statToasts.slice(-2),
-      { id: this.nextToastId++, text, tone, ttl: 2.2 },
+      ...this.statToasts.slice(-1),
+      { id: this.nextToastId++, text, tone, ttl: 1.5 },
     ];
   }
 
@@ -1405,10 +1488,10 @@ export class GameEngine {
     });
 
     let laneWarningText: string | null = null;
-    if (this.defenseSystem.left.pressure >= 6 && this.defenseSystem.left.pressure >= this.defenseSystem.right.pressure) {
-      laneWarningText = '左レーン突破警戒 · 左側撃破で圧力低下';
-    } else if (this.defenseSystem.right.pressure >= 6) {
-      laneWarningText = '右レーン突破警戒 · 右側撃破で圧力低下';
+    if (this.defenseSystem.left.pressure >= 8 && this.defenseSystem.left.pressure >= this.defenseSystem.right.pressure) {
+      laneWarningText = '左レーン漏れ多発・左側撃破で減圧';
+    } else if (this.defenseSystem.right.pressure >= 8) {
+      laneWarningText = '右レーン漏れ多発・右側撃破で減圧';
     }
 
     gameStore.setHud({
@@ -1471,6 +1554,12 @@ export class GameEngine {
             shieldsRemaining: bossSnap.shieldsRemaining,
             brokenState: bossSnap.brokenState,
             guideText: bossGuideText ?? '',
+            parts: bossSnap.parts.map((p) => ({
+              side: p.side,
+              name: p.name,
+              hpRatio: p.hpRatio,
+              destroyed: p.destroyed,
+            })),
           }
         : null,
       centerAlert: computedAlert,
@@ -1529,13 +1618,14 @@ export class GameEngine {
     const shockwaves = this.pendingShockwaves.splice(0, this.pendingShockwaves.length);
     const hitCrosses = this.pendingHitCrosses.splice(0, this.pendingHitCrosses.length);
     const floatingTexts = this.pendingFloatingTexts.splice(0, 30);
+    const impactPillars = this.pendingImpactPillars.splice(0, this.pendingImpactPillars.length);
 
     let inDanger = false;
     let escapeDir: -1 | 0 | 1 = 0;
     for (const h of this.dodgeSystem.hazards) {
       if (this.dodgeSystem.isPointInsideHazard(this.playerX, 0, h)) {
         inDanger = true;
-        escapeDir = h.x <= this.playerX ? 1 : -1;
+        escapeDir = this.dodgeSystem.getEscapeDirection(this.playerX, h);
         break;
       }
     }
@@ -1561,7 +1651,7 @@ export class GameEngine {
       time: this.totalTime,
       playerX: this.playerX,
       playerMoveTilt: (this.playerX - this.prevPlayerX) * 6,
-      playerShootRecoil: Math.abs(Math.sin(this.totalTime * 18)),
+      playerShootRecoil: this.shootRecoilTimer,
       aimYaw: this.combatSystem.lastAimYaw,
       captainEvolutionTier: this.getCaptainEvolutionTier(),
       hasHeavyArmor,
@@ -1586,6 +1676,7 @@ export class GameEngine {
       shockwaveEvents: shockwaves,
       hitCrossEvents: hitCrosses,
       floatingTextEvents: floatingTexts,
+      impactPillars,
       shakeIntensity: this.cameraShake,
       enemyProjectiles: this.enemyProjectiles.map((p) => {
         const progress = Math.min(1, p.elapsed / Math.max(0.05, p.duration));

@@ -10,6 +10,8 @@ export interface ActiveEnemy {
   id: number;
   kind: EnemyVisualKind;
   x: number;
+  baseX: number;
+  age: number;
   y: number;
   z: number;
   vx: number;
@@ -108,7 +110,9 @@ export class EncounterSystem {
       id: this.nextEnemyId++,
       kind: params.kind,
       x: params.x,
-      y: params.y ?? (params.kind === 'drone' ? 1.5 : 0),
+      baseX: params.x,
+      age: 0,
+      y: params.y ?? (params.kind === 'drone' ? 1.95 : 0),
       z: params.z,
       vx: params.vx ?? 0,
       vz: params.vz ?? 7.0,
@@ -156,14 +160,15 @@ export class EncounterSystem {
     dt: number,
     tier: number,
     bossActive: boolean,
-    rng: SeededRandom
+    rng: SeededRandom,
+    distance: number = 0
   ): void {
     if (bossActive) return;
 
     this.waveSpawnTimer -= dt;
     if (this.waveSpawnTimer <= 0) {
-      this.waveSpawnTimer = Math.max(0.95, (tier <= 2 ? 2.2 : 2.45) - (tier - 1) * 0.22);
-      this.spawnWaveGroup(tier, rng);
+      this.waveSpawnTimer = Math.max(1.05, (tier <= 2 ? 2.05 : 2.3) - (tier - 1) * 0.2);
+      this.spawnWaveGroup(tier, rng, distance);
     }
 
     // 第6段以降の途中遭遇・ミニ挑戦
@@ -174,99 +179,124 @@ export class EncounterSystem {
     }
   }
 
-  private spawnWaveGroup(tier: number, rng: SeededRandom): void {
+  private spawnWaveGroup(tier: number, rng: SeededRandom, distance: number = 0): void {
     const hpScale = tier === 1 ? 1.0 : 1 + (tier - 1) * 0.4 + Math.max(0, tier - 3) * 0.18;
-    const laneCenter = rng.next() < 0.5 ? -2.2 : 2.2;
+    const laneCenter = rng.next() < 0.5 ? -2.35 : 2.35;
+    const dualSide = distance >= 100;
     const roll = rng.next();
 
-    if (roll < 0.44) {
-      // 赤人型ロボット兵隊列（序盤は爽快に大群を一掃できるバランス）
-      const count = tier === 1 ? rng.int(4, 6) : rng.int(5, 8);
-      for (let i = 0; i < count; i++) {
-        const offsetX = ((i % 3) - 1) * 0.92 + rng.range(-0.16, 0.16);
-        const offsetZ = Math.floor(i / 3) * -1.55;
-        this.spawnEnemy({
-          kind: 'robot',
-          x: Math.max(-4.3, Math.min(4.3, laneCenter + offsetX)),
-          z: -56 + offsetZ,
-          vz: 8.8 + (tier - 1) * 0.14,
-          maxHp: Math.round((tier === 1 ? 21 : tier === 2 ? 27 : 36) * hpScale),
-          scoreValue: 115,
-          supportValue: 2.8,
-          contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
-          scale: 1.0,
-          attackCooldown: 3.0 + (i % 3) * 0.8,
-        });
+    if (roll < 0.46) {
+      // 道路左端〜右端まで広がる横一列〜複数列の「敵の壁」ロボット隊列
+      const rowXSlices = dualSide
+        ? [-3.8, -2.6, -1.5, 1.5, 2.6, 3.8]
+        : [-1.1, 0, 1.1].map((ox) => Math.max(-4.3, Math.min(4.3, laneCenter + ox)));
+      const rows = tier >= 2 ? 2 : 1;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < rowXSlices.length; c++) {
+          this.spawnEnemy({
+            kind: 'robot',
+            x: rowXSlices[c] + rng.range(-0.12, 0.12),
+            z: -56 - r * 1.9,
+            vz: 7.4 + (tier - 1) * 0.12,
+            maxHp: Math.round((tier === 1 ? 21 : tier === 2 ? 28 : 36) * hpScale),
+            scoreValue: 115,
+            supportValue: 2.8,
+            contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
+            scale: 1.0,
+            attackCooldown: 3.0 + (c % 3) * 0.8,
+          });
+        }
       }
-    } else if (roll < 0.64) {
-      // 紫小型クモ群
-      const count = tier === 1 ? rng.int(4, 5) : rng.int(5, 6);
-      for (let i = 0; i < count; i++) {
-        this.spawnEnemy({
-          kind: 'spider',
-          x: Math.max(-4.3, Math.min(4.3, laneCenter + (i - 2) * 0.78)),
-          z: -58 - i * 0.95,
-          vx: rng.range(-0.6, 0.6),
-          vz: (tier === 1 ? 9.8 : 10.4) + (tier - 1) * 0.15,
-          maxHp: Math.round((tier === 1 ? 15 : tier === 2 ? 20 : 26) * hpScale),
-          scoreValue: 135,
-          supportValue: 3.0,
-          contactDamage: tier <= 2 ? 11 + tier * 2 : 14 + tier * 3,
-          scale: 0.85,
-        });
+    } else if (roll < 0.66) {
+      // 紫小型クモ群（ジグザグ蛇行＋跳ねるステップ）
+      const sides = dualSide ? [-2.4, 2.4] : [laneCenter];
+      for (const sc of sides) {
+        const count = dualSide ? 3 : tier === 1 ? 4 : 5;
+        for (let i = 0; i < count; i++) {
+          this.spawnEnemy({
+            kind: 'spider',
+            x: Math.max(-4.1, Math.min(4.1, sc + (i - (count - 1) / 2) * 0.85)),
+            z: -57 - i * 1.15,
+            vx: 0,
+            vz: (tier === 1 ? 8.2 : 8.8) + (tier - 1) * 0.14,
+            maxHp: Math.round((tier === 1 ? 15 : tier === 2 ? 20 : 26) * hpScale),
+            scoreValue: 135,
+            supportValue: 3.0,
+            contactDamage: tier <= 2 ? 11 + tier * 2 : 14 + tier * 3,
+            scale: 0.85,
+          });
+        }
       }
-    } else if (roll < 0.78) {
-      // 飛行航空機ドローン
+    } else if (roll < 0.80) {
+      // 高位置を左右斜めにスウィープ飛行する航空ドローン
       const startLeft = rng.next() < 0.5;
       const droneCount = tier >= 3 ? 3 : 2;
       for (let i = 0; i < droneCount; i++) {
         this.spawnEnemy({
           kind: 'drone',
-          x: startLeft ? -4.1 + i * 1.1 : 4.1 - i * 1.1,
-          y: 1.6,
-          z: -56 - i * 2.2,
-          vx: startLeft ? 1.2 : -1.2,
-          vz: tier === 1 ? 8.6 : 9.2,
-          maxHp: Math.round((tier === 1 ? 30 : tier === 2 ? 38 : 48) * hpScale),
+          x: startLeft ? -3.9 + i * 1.3 : 3.9 - i * 1.3,
+          y: 1.95,
+          z: -55 - i * 2.4,
+          vx: startLeft ? 2.2 : -2.2,
+          vz: tier === 1 ? 7.4 : 7.8,
+          maxHp: Math.round((tier === 1 ? 28 : tier === 2 ? 36 : 46) * hpScale),
           scoreValue: 165,
           supportValue: 3.5,
-          contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
+          contactDamage: tier <= 2 ? 14 : 18 + tier * 3,
           scale: 0.95,
-          attackCooldown: (tier === 1 ? 2.8 : 1.7) + i * 0.7,
+          attackCooldown: (tier === 1 ? 2.1 : 1.65) + i * 0.65,
         });
       }
-    } else if (roll < 0.89 || tier === 1) {
-      // 警戒縞バリケード + 後続ロボ（Tier 1は大型エリート戦車の代わりに登場）
+      if (dualSide) {
+        // 100m以降は反対レーンにも地上兵を並走させて両路防衛を強制
+        for (const ox of [-3.3, -2.0, 2.0, 3.3]) {
+          this.spawnEnemy({
+            kind: 'robot',
+            x: ox,
+            z: -56.5,
+            vz: 7.4,
+            maxHp: Math.round((tier === 1 ? 20 : 28) * hpScale),
+            scoreValue: 115,
+            supportValue: 2.5,
+            contactDamage: 14,
+          });
+        }
+      }
+    } else if (roll < 0.90 || tier === 1) {
+      // 警戒縞バリケード + 後続ロボ（100m以降は両側にも展開）
       this.spawnEnemy({
         kind: 'barricade',
         x: laneCenter,
-        z: -58,
-        vz: 9.2,
-        maxHp: Math.round((tier === 1 ? 58 : tier === 2 ? 78 : 95) * hpScale),
+        z: -57,
+        vz: 7.8,
+        maxHp: Math.round((tier === 1 ? 56 : tier === 2 ? 78 : 95) * hpScale),
         scoreValue: 185,
         supportValue: 3.0,
-        contactDamage: tier <= 2 ? 14 : 22 + tier * 3,
+        contactDamage: tier <= 2 ? 15 : 22 + tier * 3,
         scale: 1.15,
       });
-      this.spawnEnemy({
-        kind: 'robot',
-        x: -laneCenter,
-        z: -60,
-        vz: 9.0,
-        maxHp: Math.round((tier === 1 ? 20 : 34) * hpScale),
-        scoreValue: 120,
-        supportValue: 2.8,
-        contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
-        attackCooldown: 2.8,
-      });
+      const sideXs = dualSide ? [-3.4, -2.2, 2.2, 3.4] : [-laneCenter];
+      for (const sx of sideXs) {
+        this.spawnEnemy({
+          kind: 'robot',
+          x: sx,
+          z: -59,
+          vz: 7.6,
+          maxHp: Math.round((tier === 1 ? 20 : 32) * hpScale),
+          scoreValue: 120,
+          supportValue: 2.8,
+          contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
+          attackCooldown: 2.8,
+        });
+      }
     } else {
       // 250m (Tier 2) 以降からエリート枠：橙ローラー戦車 / 大型赤多脚メカ
       const isHeavyMech = rng.next() < 0.45;
       this.spawnEnemy({
         kind: isHeavyMech ? 'mech' : 'tank',
         x: laneCenter,
-        z: -58,
-        vz: isHeavyMech ? 8.0 : 8.4,
+        z: -57,
+        vz: isHeavyMech ? 6.8 : 7.2,
         maxHp: Math.round((isHeavyMech ? 240 : 175) * hpScale),
         isElite: true,
         scoreValue: isHeavyMech ? 580 : 450,
@@ -275,17 +305,31 @@ export class EncounterSystem {
         scale: isHeavyMech ? 1.55 : 1.35,
         attackCooldown: tier <= 2 ? 1.9 : 1.4,
       });
+      if (dualSide) {
+        for (const ox of [-2.9, 2.9]) {
+          this.spawnEnemy({
+            kind: 'robot',
+            x: ox,
+            z: -58,
+            vz: 7.5,
+            maxHp: Math.round(28 * hpScale),
+            scoreValue: 120,
+            supportValue: 2.8,
+            contactDamage: 16,
+          });
+        }
+      }
     }
 
-    // 約28%の確率で赤い爆発ドラム缶を1〜2個ウェーブ内に混在させる
-    if (rng.next() < 0.28) {
-      const barrelCount = tier >= 2 && rng.next() < 0.45 ? 2 : 1;
+    // 約24%の確率で赤い爆発ドラム缶を1〜2個ウェーブ内に混在させる
+    if (rng.next() < 0.24) {
+      const barrelCount = tier >= 2 && rng.next() < 0.4 ? 2 : 1;
       for (let b = 0; b < barrelCount; b++) {
         this.spawnEnemy({
           kind: 'barrel',
           x: Math.max(-4.1, Math.min(4.1, laneCenter + (b === 0 ? 0.55 : -1.45))),
-          z: -55.5 - b * 2.1,
-          vz: 9.0,
+          z: -54.5 - b * 2.1,
+          vz: 7.8,
           maxHp: Math.round((tier === 1 ? 24 : 34) * hpScale),
           scoreValue: 180,
           supportValue: 5,
@@ -464,8 +508,16 @@ export class EncounterSystem {
       }
 
       const speedScale = 1 - enemy.slowRatio;
-      enemy.x = Math.max(-4.5, Math.min(4.5, enemy.x + enemy.vx * speedScale * dt));
-      if (Math.abs(enemy.x) >= 4.45) enemy.vx *= -1;
+      enemy.age += dt;
+      if (enemy.kind === 'spider') {
+        enemy.x = Math.max(
+          -4.4,
+          Math.min(4.4, enemy.baseX + Math.sin(enemy.age * 6.5 + enemy.id) * 1.1)
+        );
+      } else {
+        enemy.x = Math.max(-4.5, Math.min(4.5, enemy.x + enemy.vx * speedScale * dt));
+        if (Math.abs(enemy.x) >= 4.45) enemy.vx *= -1;
+      }
       enemy.z += enemy.vz * speedScale * dt;
 
       // 道中の敵による赤円・赤エリア射撃（通常ロボは初ボス撃破後の tier >= 4 から解禁）
@@ -483,7 +535,7 @@ export class EncounterSystem {
       ) {
         enemy.attackCooldown -= dt;
         if (enemy.attackCooldown <= 0) {
-          enemy.attackCooldown = enemy.isElite ? 2.6 : 3.8;
+          enemy.attackCooldown = enemy.isElite ? 2.5 : 3.2;
           outcome.enemyAttacks.push({
             fromX: enemy.x,
             fromY: enemy.y + 0.9 * enemy.scale,
@@ -496,10 +548,10 @@ export class EncounterSystem {
                 ? 1.75
                 : 1.35
               : tier <= 2
-                ? 1.9
-                : 1.45,
+                ? 1.75
+                : 1.4,
             damage:
-              (enemy.isElite ? (tier <= 2 ? 16 : 22) : tier <= 2 ? 9 : 15) +
+              (enemy.isElite ? (tier <= 2 ? 18 : 22) : tier <= 2 ? 14 : 17) +
               (tier - 1) * 3,
             armorPiercing: tier >= 2 && enemy.isElite,
           });
@@ -515,8 +567,8 @@ export class EncounterSystem {
         continue;
       }
 
-      // ライン抜け判定
-      if (enemy.z >= 4.2) {
+      // ライン抜け判定（水色防衛ライン z=+2.4 通過で漏れ加算）
+      if (enemy.z >= 2.6) {
         if (enemy.kind !== 'barricade' && enemy.kind !== 'barrel') {
           outcome.leakedEnemies.push({
             side: enemy.x < 0 ? 'left' : 'right',

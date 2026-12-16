@@ -176,4 +176,53 @@ describe('DefenseLaneSystem & DodgeSystem', () => {
     expect(earlyHit.hpDamage).toBe(60); // 50 * (1 + 2 * 0.10)
     expect(lateHit.hpDamage).toBe(94); // Math.round(50 * (1 + 4 * 0.22))
   });
+
+  it('中央放置（playerX=0）では左右どちらの危機も自動解除されず、赤帯には緑安全レーンと着弾イベントが連動する', () => {
+    const def = new DefenseLaneSystem(10, 10);
+    // 中央放置で 4.6 秒経過 → 左も右も自動解除されず失守する
+    const misstep = def.update(4.6, 0);
+    expect(misstep.relievedSides).toHaveLength(0);
+    expect(misstep.misstepTriggeredSides).toContain('left');
+    expect(misstep.misstepTriggeredSides).toContain('right');
+
+    const dodge = new DodgeSystem();
+    dodge.spawnRectHazard({
+      x: -2.35,
+      z: 0,
+      width: 4.4,
+      length: 12,
+      damage: 25,
+      countdown: 1.5,
+    });
+    // 反対側に safe_lane が同時生成されている
+    expect(dodge.hazards.some((h) => h.kind === 'safe_lane' && h.x > 0)).toBe(true);
+
+    const opts = {
+      dodgeGraceBonus: 0,
+      overdriveDurationBonus: 0,
+      armor: 0,
+      damageReduceRatio: 0,
+      isSolo: false,
+      maxHp: 100,
+    };
+    // 一度危険エリアに入り、余裕を持ってすぐ右安全レーンへ回避
+    dodge.update(0.2, -2.0, opts);
+    dodge.update(0.2, 2.4, opts);
+    const impactRes = dodge.update(1.2, 2.4, opts);
+    expect(impactRes.wasHit).toBe(false);
+    expect(impactRes.normalDodges).toBe(1);
+    expect(impactRes.impacts.length).toBeGreaterThanOrEqual(1);
+
+    // 右レーン赤帯の右端（playerX=3.2）にいても、安全レーン側（左=-1）を案内すること
+    dodge.spawnRectHazard({
+      x: 2.35,
+      z: 0,
+      width: 4.4,
+      length: 12,
+      damage: 25,
+      countdown: 1.5,
+    });
+    const rightRect = dodge.hazards.find((h) => h.kind === 'red_rect' && h.x > 0)!;
+    expect(dodge.getEscapeDirection(3.2, rightRect)).toBe(-1);
+  });
 });

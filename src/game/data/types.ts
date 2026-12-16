@@ -472,6 +472,14 @@ export interface FloatingTextEvent {
   scale?: number;
 }
 
+export interface ImpactPillarEvent {
+  x: number;
+  z: number;
+  radius: number;
+  color: string;
+  height?: number;
+}
+
 export interface EnemyProjectileSnapshot {
   x: number;
   y: number;
@@ -535,6 +543,7 @@ export interface FrameSnapshot {
   shockwaveEvents: ShockwaveEvent[];
   hitCrossEvents: HitCrossEvent[];
   floatingTextEvents: FloatingTextEvent[];
+  impactPillars: ImpactPillarEvent[];
   shakeIntensity: number;
   enemyProjectiles: EnemyProjectileSnapshot[];
 }
@@ -590,6 +599,12 @@ export interface HudState {
     shieldsRemaining: number;
     brokenState: boolean;
     guideText: string;
+    parts: Array<{
+      side: LaneSide;
+      name: string;
+      hpRatio: number;
+      destroyed: boolean;
+    }>;
   } | null;
   centerAlert: {
     text: string;

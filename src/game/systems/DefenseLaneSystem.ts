@@ -96,7 +96,8 @@ export class DefenseLaneSystem {
   }
 
   update(dt: number, playerX: number): DefenseLaneUpdateResult {
-    const playerSide: LaneSide = playerX < 0 ? 'left' : 'right';
+    const playerSide: LaneSide | null =
+      playerX <= -0.75 ? 'left' : playerX >= 0.75 ? 'right' : null;
     const result: DefenseLaneUpdateResult = {
       relievedSides: [],
       misstepTriggeredSides: [],

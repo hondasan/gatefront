@@ -91,11 +91,11 @@ const JACKPOT_STEPS = [
   { label: '+1', mul: 1, add: 1 },
   { label: '+2', mul: 1, add: 2 },
   { label: '+4', mul: 1, add: 4 },
+  { label: '+6', mul: 1, add: 6 },
   { label: '×2', mul: 2, add: 0 },
-  { label: '×3', mul: 3, add: 0 },
 ] as const;
 
-const PHASE_DISTANCES = [38, 44, 36, 42] as const;
+const PHASE_DISTANCES = [48, 54, 46, 52] as const;
 
 export class GateSystem {
   gates: ActiveGate[] = [];
@@ -106,6 +106,7 @@ export class GateSystem {
   private spawnPhase = 0;
   private spawnedPairCount = 0;
   private grantedStarterWeapon = false;
+  bonusRewardPairsLeft = 0;
 
   reset(soloPassCount = 0): void {
     this.gates = [];
@@ -115,6 +116,12 @@ export class GateSystem {
     this.spawnPhase = 0;
     this.spawnedPairCount = 0;
     this.grantedStarterWeapon = false;
+    this.bonusRewardPairsLeft = 0;
+  }
+
+  queueBossRewardGates(count: number = 3): void {
+    this.bonusRewardPairsLeft = Math.max(this.bonusRewardPairsLeft, count);
+    this.spawnDistanceAccum = Math.max(this.spawnDistanceAccum, 18);
   }
 
   consumePendingGuards(): PendingGuardSpawn[] {
@@ -129,12 +136,81 @@ export class GateSystem {
     ownedPrimaryIds?: string[]
   ): void {
     this.spawnDistanceAccum += distanceDelta;
-    const threshold = PHASE_DISTANCES[this.spawnPhase % PHASE_DISTANCES.length];
+    const threshold =
+      this.bonusRewardPairsLeft > 0
+        ? 26
+        : PHASE_DISTANCES[this.spawnPhase % PHASE_DISTANCES.length];
     if (this.spawnDistanceAccum >= threshold) {
       this.spawnDistanceAccum = 0;
+      if (this.bonusRewardPairsLeft > 0) {
+        this.bonusRewardPairsLeft -= 1;
+        this.spawnBossRewardPair(tier, rng, -54);
+        return;
+      }
       this.spawnPhase = (this.spawnPhase + 1) % PHASE_DISTANCES.length;
       this.spawnPair(tier, rng, -54, ownedPrimaryIds);
     }
+  }
+
+  private spawnBossRewardPair(tier: number, rng: SeededRandom, z: number): void {
+    const cats: Array<'subweapon' | 'summon' | 'armor' | 'bullet'> = [
+      'subweapon',
+      'summon',
+      'armor',
+      'bullet',
+    ];
+    const leftCat = rng.pick(cats);
+    const rightCat = rng.pick(cats.filter((c) => c !== leftCat));
+    const leftGate = this.createEquipmentGateForCategory(-2.35, z, tier, rng, leftCat);
+    const rightGate = this.createEquipmentGateForCategory(2.35, z, tier, rng, rightCat);
+    this.gates.push(leftGate, rightGate);
+  }
+
+  private createEquipmentGateForCategory(
+    x: number,
+    z: number,
+    tier: number,
+    rng: SeededRandom,
+    cat: 'subweapon' | 'summon' | 'armor' | 'bullet'
+  ): ActiveGate {
+    const visualType: GateVisualType =
+      cat === 'bullet'
+        ? 'weapon'
+        : cat === 'subweapon' || cat === 'armor'
+          ? 'subweapon'
+          : 'summon';
+    const candidates = EQUIPMENT_LIST.filter((eq) => eq.category === cat);
+    const chosen = rng.pick(candidates);
+    const effectKind: GateEffectKind =
+      cat === 'bullet'
+        ? 'equip_bullet'
+        : cat === 'subweapon'
+          ? 'equip_subweapon'
+          : cat === 'armor'
+            ? 'equip_armor'
+            : 'equip_summon';
+    return {
+      id: this.nextGateId++,
+      x,
+      z,
+      width: 3.9,
+      visualType,
+      effectKind,
+      value: 1,
+      equipmentId: chosen.id,
+      isNegative: false,
+      invertProgress: 0,
+      invertHp: 95 + (tier - 1) * 38,
+      inverted: false,
+      passed: false,
+      hitFlash: 0,
+      countUpMode: false,
+      initialAbsValue: 1,
+      stepValue: 1,
+      stepDamageAccum: 0,
+      stepDamageCost: 22,
+      maxInvertedValue: 1,
+    };
   }
 
   spawnPair(
@@ -270,7 +346,7 @@ export class GateSystem {
       value: 1,
       isNegative: false,
       invertProgress: 0,
-      invertHp: 100,
+      invertHp: 135,
       inverted: false,
       passed: false,
       hitFlash: 0,
@@ -278,7 +354,7 @@ export class GateSystem {
       initialAbsValue: 1,
       stepValue: 1,
       stepDamageAccum: 0,
-      stepDamageCost: 26 + (tier - 1) * 8,
+      stepDamageCost: 34 + (tier - 1) * 12,
       maxInvertedValue: JACKPOT_STEPS.length - 1,
       jackpotStep: 0,
     };
@@ -290,10 +366,10 @@ export class GateSystem {
     tier: number,
     rng: SeededRandom
   ): ActiveGate {
-    const invertHp = 95 + (tier - 1) * 38;
-    const stepDamageCost = 20 + (tier - 1) * 7;
+    const invertHp = 135 + (tier - 1) * 55;
+    const stepDamageCost = 36 + (tier - 1) * 14;
 
-    if (rng.next() < 0.12) {
+    if (rng.next() < 0.08) {
       return {
         id: this.nextGateId++,
         x,
@@ -304,7 +380,7 @@ export class GateSystem {
         value: -2,
         isNegative: true,
         invertProgress: 0,
-        invertHp: 110 + (tier - 1) * 42,
+        invertHp: 145 + (tier - 1) * 55,
         inverted: false,
         passed: false,
         hitFlash: 0,
@@ -324,9 +400,9 @@ export class GateSystem {
       maxPos: number;
       countUp: boolean;
     }> = [
-      { kind: 'soldiers', value: -rng.int(3, 5), step: 1, maxPos: 5, countUp: true },
-      { kind: 'fire_rate', value: -20, step: 5, maxPos: 30, countUp: true },
-      { kind: 'damage', value: -20, step: 5, maxPos: 30, countUp: true },
+      { kind: 'soldiers', value: -rng.int(3, 4), step: 1, maxPos: 3, countUp: true },
+      { kind: 'fire_rate', value: -15, step: 5, maxPos: 20, countUp: true },
+      { kind: 'damage', value: -15, step: 5, maxPos: 20, countUp: true },
       { kind: 'bullets', value: -1, step: 1, maxPos: 1, countUp: false },
     ];
     const pick = rng.pick(redPool);
@@ -360,10 +436,10 @@ export class GateSystem {
     rng: SeededRandom
   ): ActiveGate {
     const roll = rng.next();
-    if (roll < 0.34) {
+    if (roll < 0.12) {
       return this.makePositiveGate(x, z, tier, 'blue', 'soldiers_mul', 2);
     }
-    if (roll < 0.56) {
+    if (roll < 0.44) {
       return this.makePositiveGate(x, z, tier, 'green', 'armor_add', 1);
     }
     return this.createEquipmentGate(x, z, tier, rng);
@@ -565,7 +641,7 @@ export class GateSystem {
     const roll = rng.next();
     let visualType: GateVisualType;
 
-    if (roll < 0.10 && avoidType !== 'jackpot') {
+    if (roll < 0.02 && avoidType !== 'jackpot') {
       return this.createJackpotGate(x, z, tier);
     }
     if (roll < 0.40) {
@@ -594,14 +670,11 @@ export class GateSystem {
 
     if (visualType === 'blue') {
       const bluePool: Array<{ kind: GateEffectKind; value: number }> = [
-        { kind: 'soldiers', value: rng.int(3, 5) },
-        { kind: 'fire_rate', value: 22 },
-        { kind: 'support_charge', value: 40 },
+        { kind: 'soldiers', value: rng.int(2, 3) },
+        { kind: 'fire_rate', value: 15 },
+        { kind: 'support_charge', value: 35 },
         { kind: 'airstrike', value: 1 },
       ];
-      if (rng.next() < 0.16) {
-        return this.makePositiveGate(x, z, tier, 'blue', 'soldiers_mul', 2);
-      }
       const pick = rng.pick(bluePool);
       return this.makePositiveGate(x, z, tier, 'blue', pick.kind, pick.value);
     }
@@ -610,11 +683,11 @@ export class GateSystem {
       const greenPool: Array<{ kind: GateEffectKind; value: number }> = [
         { kind: 'bullets', value: 1 },
         { kind: 'max_hp', value: 25 },
-        { kind: 'hp_heal', value: 35 },
+        { kind: 'hp_heal', value: 30 },
         { kind: 'armor_add', value: 1 },
-        { kind: 'damage', value: 28 },
+        { kind: 'damage', value: 18 },
         { kind: 'range', value: 3 },
-        { kind: 'legion_damage', value: 35 },
+        { kind: 'legion_damage', value: 20 },
       ];
       const pick = rng.pick(greenPool);
       return this.makePositiveGate(x, z, tier, 'green', pick.kind, pick.value);
@@ -673,7 +746,7 @@ export class GateSystem {
         newValue: curStep,
         stepLabel: stepped
           ? curStep === maxStep
-            ? 'JACKPOT ×3!!'
+            ? 'JACKPOT ×2!!'
             : `SLOT ${info.label}!`
           : null,
       };
@@ -962,13 +1035,13 @@ export class GateSystem {
         return {
           top: gate.inverted ? '弾数(反転)' : '弾数',
           main: gate.isNegative ? '÷2' : `+${gate.value}`,
-          sub: gate.isNegative ? '撃って反転!' : '',
+          sub: gate.isNegative ? '未逆転 弾丸÷2' : '',
         };
       case 'bullets_mul':
         return {
           top: gate.inverted ? '弾数(反転)' : '弾数',
           main: gate.isNegative ? '÷2' : '×2',
-          sub: gate.isNegative ? '撃って×2反転!' : '',
+          sub: gate.isNegative ? '未逆転 弾丸÷2' : '',
         };
       case 'max_hp':
         return {

@@ -127,34 +127,37 @@ export class BossSystem {
     }
 
     // 生きている部位（シールドコア）に横位置が近ければ部位へ優先ダメージ
+    // ただしシールド崩壊中／両コア破壊後の AoE（火力支援など）は本体へ直撃させる
     const aliveParts = boss.parts.filter((p) => !p.destroyed);
+    const bypassPartsForAoE = isAoE && (boss.brokenTimer > 0 || aliveParts.length === 0);
     let targetPart: ActiveBossPart | null = null;
-    for (const part of aliveParts) {
-      const partWorldX = boss.x + part.offsetX;
-      if (Math.abs(bulletX - partWorldX) <= 1.35 || isAoE) {
-        targetPart = part;
-        break;
+    if (!bypassPartsForAoE) {
+      for (const part of aliveParts) {
+        const partWorldX = boss.x + part.offsetX;
+        if (Math.abs(bulletX - partWorldX) <= 1.35 || isAoE) {
+          targetPart = part;
+          break;
+        }
       }
     }
 
     let partBroken: string | null = null;
     if (targetPart) {
       targetPart.hp -= rawDamage;
-      // 部位を殴りつつ本体にも少し通す
-      boss.hp -= rawDamage * 0.28;
+      // 部位を殴りつつ本体にも15%通す（コア生存中は85%カット）
+      boss.hp -= rawDamage * 0.15;
       if (targetPart.hp <= 0) {
         targetPart.hp = 0;
         targetPart.destroyed = true;
         partBroken = targetPart.name;
-        boss.brokenTimer = Math.max(boss.brokenTimer, 5.5);
+        boss.brokenTimer = Math.max(boss.brokenTimer, 6.5);
         boss.hp -= boss.maxHp * 0.08;
       }
     } else {
-      // シールドコアが両方残っている間は本体へのダメージ軽減、瓦解中は1.65倍！
-      const shieldPenalty =
-        aliveParts.length === 2 ? 0.45 : aliveParts.length === 1 ? 0.72 : 1.15;
-      const breakBonus = boss.brokenTimer > 0 ? 1.65 : 1.0;
-      boss.hp -= rawDamage * shieldPenalty * breakBonus;
+      // コアが残っている間は本体ダメージ85%カット、崩壊中／両コア破壊後は1.6倍
+      const isWeakExposed = boss.brokenTimer > 0 || aliveParts.length === 0;
+      const bodyMul = isWeakExposed ? 1.6 : 0.15;
+      boss.hp -= rawDamage * bodyMul;
     }
 
     const shieldsRemaining = boss.parts.filter((p) => !p.destroyed).length;
@@ -297,19 +300,19 @@ export class BossSystem {
       outcome.guideText = 'ファントム分身出現! 優先撃破で反撃チャンス!';
     }
 
-    // 第6段以降の先兆ギミック（緑安全ライン＋黄予告破線）
-    if (boss.tier >= 6) {
+    // 先兆ギミック（次拍予告・黄色破線枠 ＋ 緑安全ライン誘導）
+    if (boss.tier >= 2 && boss.z >= -21) {
       boss.premonitionTimer -= dt;
       if (boss.premonitionTimer <= 0) {
-        boss.premonitionTimer = 7.0;
+        boss.premonitionTimer = 6.5;
         const attackLeft = rng.next() < 0.5;
-        dodgeSystem.spawnPremonitionLine(attackLeft ? 2.4 : -2.4, 4.2, 2.2);
+        dodgeSystem.spawnPremonitionLine(attackLeft ? -2.35 : 2.35, 4.4, 2.0);
         dodgeSystem.spawnRectHazard({
           x: attackLeft ? -2.35 : 2.35,
           z: 0,
-          width: 4.5,
+          width: 4.4,
           length: 14,
-          damage: 34 + boss.tier * 3,
+          damage: 30 + boss.tier * 3,
           countdown: 2.0,
           armorPiercing: true,
         });

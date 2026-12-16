@@ -43,17 +43,33 @@ describe('BossSystem & UpgradeSystem', () => {
     expect(encounters.nodes.some((n) => n.kind === 'chest')).toBe(true);
   });
 
-  it('ボス戦中にゴールド弱点・attackCharge・HP50%以下ファントム分身が正しく生成される', () => {
+  it('ボス戦中にゴールド弱点・attackCharge・HP50%以下ファントム分身・コア85%カット＆崩壊後1.6倍が機能する', () => {
     const bossSys = new BossSystem();
     const dodge = new DodgeSystem();
     const encounters = new EncounterSystem();
     const rng = new SeededRandom(55);
 
-    const boss = bossSys.spawnBoss(0, 2);
+    const boss = bossSys.spawnBoss(0, 1);
+    expect(boss.maxHp).toBe(16500);
+    expect(boss.parts[0].maxHp).toBe(3800);
+
+    // コア生存中は本体ダメージ85%カット（0.15倍）
+    const hpBefore = boss.hp;
+    bossSys.applyDamage(boss.x, 1000, false);
+    expect(hpBefore - boss.hp).toBeCloseTo(150);
+
+    // 両コア破壊後は本体ダメージ1.6倍
+    bossSys.applyDamage(boss.x - 2.55, boss.parts[0].maxHp + 50, false);
+    bossSys.applyDamage(boss.x + 2.55, boss.parts[1].maxHp + 50, false);
+    const hpAfterBreak = boss.hp;
+    bossSys.applyDamage(boss.x, 1000, true);
+    expect(hpAfterBreak - boss.hp).toBeCloseTo(1600);
+
+    // ゴールド弱点・attackCharge・HP50%以下ファントム分身
     boss.z = -20;
     boss.attackTimer = 0.35;
     boss.weakPointCooldown = 0.05;
-    bossSys.applyDamage(boss.x, boss.maxHp * 1.4, false);
+    bossSys.applyDamage(boss.x, boss.maxHp * 0.25, false);
 
     bossSys.update(0.1, 0, dodge, encounters, rng);
     const snap = bossSys.getSnapshot();

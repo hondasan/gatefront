@@ -26,6 +26,7 @@ function makeMat(
  */
 export function buildCaptainModel(): {
   root: THREE.Group;
+  upperBody: THREE.Group;
   scarf: THREE.Object3D;
   weaponAnchor: THREE.Group;
   weaponRecoilGroup: THREE.Group;
@@ -40,6 +41,9 @@ export function buildCaptainModel(): {
   rightArm: THREE.Group;
 } {
   const root = new THREE.Group();
+  const upperBody = new THREE.Group();
+  upperBody.position.set(0, 0.42, 0);
+  root.add(upperBody);
 
   const blueMat = makeMat('#2563eb', { metalness: 0.38, roughness: 0.32 });
   const darkBlueMat = makeMat('#1e3a8a', { metalness: 0.45, roughness: 0.38 });
@@ -77,39 +81,41 @@ export function buildCaptainModel(): {
     root.add(legGroup);
   }
 
-  // 胴体（面取り感ある立体胸部アーマー）
+  // 胴体（upperBody相対Y = worldY - 0.42）
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.56, 0.44), blueMat);
-  torso.position.set(0, 0.66, 0);
+  torso.position.set(0, 0.24, 0);
   torso.castShadow = true;
-  root.add(torso);
+  upperBody.add(torso);
 
   const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.32, 0.12), darkBlueMat);
-  chestPlate.position.set(0, 0.72, -0.22);
-  root.add(chestPlate);
+  chestPlate.position.set(0, 0.3, -0.22);
+  upperBody.add(chestPlate);
 
   const chestTrim = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.14, 0.48), goldMat);
-  chestTrim.position.set(0, 0.76, 0);
-  root.add(chestTrim);
+  chestTrim.position.set(0, 0.34, 0);
+  upperBody.add(chestTrim);
 
   const belt = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.1, 0.46), goldMat);
-  belt.position.set(0, 0.43, 0);
-  root.add(belt);
+  belt.position.set(0, 0.01, 0);
+  upperBody.add(belt);
 
-  // 独立可動する左右腕＋丸みある肩アーマー
+  // 独立可動する左右腕＋丸みある肩アーマー（両手で銃を前方へ構える姿勢）
   const leftArm = new THREE.Group();
-  leftArm.position.set(-0.44, 0.84, 0);
+  leftArm.position.set(-0.44, 0.42, 0);
+  leftArm.rotation.set(-0.68, 0, 0.22);
   const leftShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), blueMat);
   leftShoulder.scale.set(1.0, 0.9, 1.1);
   leftShoulder.castShadow = true;
   const leftRim = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.07, 0.32), goldMat);
   leftRim.position.y = 0.14;
   const leftForearm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.34, 0.24), darkBlueMat);
-  leftForearm.position.set(0, -0.2, -0.06);
+  leftForearm.position.set(0.06, -0.2, -0.1);
   leftArm.add(leftShoulder, leftRim, leftForearm);
-  root.add(leftArm);
+  upperBody.add(leftArm);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(0.44, 0.84, 0);
+  rightArm.position.set(0.44, 0.42, 0);
+  rightArm.rotation.set(-0.78, 0, 0);
   const rightShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), blueMat);
   rightShoulder.scale.set(1.0, 0.9, 1.1);
   rightShoulder.castShadow = true;
@@ -118,27 +124,27 @@ export function buildCaptainModel(): {
   const rightForearm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.34, 0.24), darkBlueMat);
   rightForearm.position.set(0, -0.2, -0.1);
   rightArm.add(rightShoulder, rightRim, rightForearm);
-  root.add(rightArm);
+  upperBody.add(rightArm);
 
   // 白枠付き 大きく鮮やかに光る緑十字バックパック
   const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.52, 0.26), packMat);
-  backpack.position.set(0, 0.7, 0.32);
+  backpack.position.set(0, 0.28, 0.32);
   backpack.castShadow = true;
-  root.add(backpack);
+  upperBody.add(backpack);
 
   const packFrame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.04), whiteMat);
-  packFrame.position.set(0, 0.7, 0.44);
-  root.add(packFrame);
+  packFrame.position.set(0, 0.28, 0.44);
+  upperBody.add(packFrame);
 
   const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.06), crossMat);
-  crossH.position.set(0, 0.7, 0.46);
+  crossH.position.set(0, 0.28, 0.46);
   const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.32, 0.06), crossMat);
-  crossV.position.set(0, 0.7, 0.46);
-  root.add(crossH, crossV);
+  crossV.position.set(0, 0.28, 0.46);
+  upperBody.add(crossH, crossV);
 
   // 丸みあるSDヘルメット＋顎ガード＋大きくカーブしたシアンバイザー＋イヤーポッド＋アンテナ
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 1.28, 0);
+  headGroup.position.set(0, 0.86, 0);
 
   const dome = new THREE.Mesh(new THREE.SphereGeometry(0.38, 16, 14), blueMat);
   dome.scale.set(1.05, 0.95, 1.02);
@@ -175,15 +181,15 @@ export function buildCaptainModel(): {
   antenna.position.set(-0.28, 0.36, 0.1);
   antenna.rotation.z = 0.18;
   headGroup.add(antenna);
-  root.add(headGroup);
+  upperBody.add(headGroup);
 
   // 先端テーパーの赤マフラー（3段）
   const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.36, 0.14, 14), scarfMat);
-  collar.position.set(0, 0.96, 0.02);
-  root.add(collar);
+  collar.position.set(0, 0.54, 0.02);
+  upperBody.add(collar);
 
   const scarf = new THREE.Group();
-  scarf.position.set(-0.2, 0.95, 0.2);
+  scarf.position.set(-0.2, 0.53, 0.2);
   const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.56), scarfMat);
   s1.position.set(-0.18, 0.02, 0.24);
   s1.rotation.y = -0.52;
@@ -197,86 +203,107 @@ export function buildCaptainModel(): {
   s3.rotation.z = 0.85;
   s3.position.set(-0.78, 0.12, 0.66);
   scarf.add(s1, s2, s3);
-  root.add(scarf);
+  upperBody.add(scarf);
 
-  // 右手武器アンカー＋リコイルグループ（大ぶり迫力サイズ 0.82）
+  // 右手武器アンカー＋リコイルグループ（銃口先端を z = -1.05 付近へ合わせる）
   const weaponRecoilGroup = new THREE.Group();
-  weaponRecoilGroup.position.set(0.48, 0.68, -0.26);
+  weaponRecoilGroup.position.set(0.36, 0.42, -0.32);
   const weaponAnchor = new THREE.Group();
   const gun = buildEquipmentModel('primary_blue_falcon');
   gun.scale.setScalar(0.82);
   weaponAnchor.add(gun);
   weaponRecoilGroup.add(weaponAnchor);
-  root.add(weaponRecoilGroup);
+  upperBody.add(weaponRecoilGroup);
 
-  // マズルフラッシュ（銃口閃光）
+  // マズルフラッシュ（鋭い十字＋星型の白黄色閃光・加算合成）
   const muzzleFlash = new THREE.Group();
-  muzzleFlash.position.set(0.48, 0.75, -1.25);
-  const flashMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
-  const f1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.12, 0.14), flashMat);
-  const f2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.14), flashMat);
-  muzzleFlash.add(f1, f2);
+  muzzleFlash.position.set(0.36, 0.46, -1.1);
+  const flashMat = new THREE.MeshBasicMaterial({
+    color: '#fef08a',
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const f1 = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.1), flashMat);
+  const f2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 0.1), flashMat);
+  const f3 = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.06, 0.08), coreMat);
+  f3.rotation.z = Math.PI / 4;
+  const f4 = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.06, 0.08), coreMat);
+  f4.rotation.z = -Math.PI / 4;
+  const fCone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 6), coreMat);
+  fCone.rotation.x = -Math.PI / 2;
+  fCone.position.z = -0.22;
+  muzzleFlash.add(f1, f2, f3, f4, fCone);
   muzzleFlash.visible = false;
-  root.add(muzzleFlash);
+  upperBody.add(muzzleFlash);
 
   // 装甲取得時の大型肩アーマー＆胸部コアリング
   const heavyArmorGroup = new THREE.Group();
   for (const side of [-0.6, 0.6]) {
     const bigPauldron = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.4, 0.52), goldMat);
-    bigPauldron.position.set(side, 0.94, 0);
+    bigPauldron.position.set(side, 0.52, 0);
     bigPauldron.rotation.z = side < 0 ? 0.24 : -0.24;
     heavyArmorGroup.add(bigPauldron);
   }
   const chestCore = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 8, 16), visorMat);
-  chestCore.position.set(0, 0.72, -0.28);
+  chestCore.position.set(0, 0.3, -0.28);
   heavyArmorGroup.add(chestCore);
   heavyArmorGroup.visible = false;
-  root.add(heavyArmorGroup);
+  upperBody.add(heavyArmorGroup);
 
   const evoTier1 = new THREE.Group();
   for (const sx of [-0.46, 0.46]) {
     const pad = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.36), goldMat);
-    pad.position.set(sx, 0.9, 0);
+    pad.position.set(sx, 0.48, 0);
     evoTier1.add(pad);
   }
   evoTier1.visible = false;
-  root.add(evoTier1);
+  upperBody.add(evoTier1);
 
   const evoTier2 = new THREE.Group();
   const exoYellow = makeMat('#facc15', { metalness: 0.35, roughness: 0.3 });
   const exoOrange = makeMat('#f97316', { emissive: '#ea580c', emissiveIntensity: 0.5 });
   for (const sx of [-0.62, 0.62]) {
     const megaSh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 0.54), exoYellow);
-    megaSh.position.set(sx, 0.94, 0);
+    megaSh.position.set(sx, 0.52, 0);
     evoTier2.add(megaSh);
     const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.16), exoOrange);
-    fin.position.set(sx * 0.45, 1.12, 0.42);
+    fin.position.set(sx * 0.45, 0.7, 0.42);
     fin.rotation.z = sx < 0 ? 0.45 : -0.45;
     evoTier2.add(fin);
   }
   const reactorRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.07, 8, 18), packMat);
-  reactorRing.position.set(0, 0.72, 0.44);
+  reactorRing.position.set(0, 0.3, 0.44);
   const reactorCore = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 14), visorMat);
   reactorCore.rotation.x = Math.PI / 2;
-  reactorCore.position.set(0, 0.72, 0.44);
+  reactorCore.position.set(0, 0.3, 0.44);
   evoTier2.add(reactorRing, reactorCore);
   evoTier2.visible = false;
-  root.add(evoTier2);
+  upperBody.add(evoTier2);
 
   const evoTier3 = new THREE.Group();
   for (const sx of [-1, 1]) {
     const wing = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.12), visorMat);
-    wing.position.set(sx * 0.85, 1.02, 0.36);
+    wing.position.set(sx * 0.85, 0.6, 0.36);
     wing.rotation.z = sx * -0.25;
     const pod = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.42), packMat);
-    pod.position.set(sx * 0.58, 1.18, -0.05);
+    pod.position.set(sx * 0.58, 0.76, -0.05);
     evoTier3.add(wing, pod);
   }
   evoTier3.visible = false;
-  root.add(evoTier3);
+  upperBody.add(evoTier3);
 
   return {
     root,
+    upperBody,
     scarf,
     weaponAnchor,
     weaponRecoilGroup,
@@ -385,14 +412,14 @@ export function createSharedUnitAssets(): SharedUnitAssets {
     geoSoldierLeg: new THREE.BoxGeometry(0.16, 0.28, 0.18),
     geoSoldierGun: new THREE.BoxGeometry(0.14, 0.16, 0.68),
     geoJetCone: new THREE.ConeGeometry(0.08, 0.34, 8),
-    geoScanCone: new THREE.ConeGeometry(0.55, 1.45, 12, 1, true),
+    geoScanCone: new THREE.ConeGeometry(0.75, 2.2, 12, 1, true),
     geoWingBlade: new THREE.BoxGeometry(0.58, 0.06, 0.28),
     geoCoreOrb: new THREE.SphereGeometry(0.22, 12, 10),
     geoAuraRing: new THREE.TorusGeometry(0.88, 0.05, 6, 24),
     geoBarrelBody: new THREE.CylinderGeometry(0.42, 0.42, 1.05, 14),
     geoBarrelBand: new THREE.CylinderGeometry(0.435, 0.435, 0.16, 14),
 
-    matFlash: new THREE.MeshBasicMaterial({ color: '#ffedd5' }),
+    matFlash: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
     matDarkMetal: makeMat('#1e293b', { metalness: 0.68, roughness: 0.34 }),
     matObsidian: makeMat('#0f172a', { metalness: 0.72, roughness: 0.3 }),
     matRedArmor: makeMat('#b91c1c', { metalness: 0.55, roughness: 0.32 }),
@@ -682,7 +709,7 @@ export function buildEnemyUnitModel(
 
     // 下部から地面へ伸びる赤いスキャン／照準レーザー円錐
     const scanCone = new THREE.Mesh(a.geoScanCone, a.matScanLaser);
-    scanCone.position.set(0, -0.45, 0.2);
+    scanCone.position.set(0, -0.78, 0.2);
     root.add(scanCone);
 
     rotors = [];
@@ -812,6 +839,7 @@ export interface SquadSoldierInstance {
   bodyMesh: THREE.Mesh;
   headMesh: THREE.Mesh;
   visorMesh: THREE.Mesh;
+  gunMesh: THREE.Mesh;
 }
 
 export function buildSquadSoldierModel(a: SharedUnitAssets): SquadSoldierInstance {
@@ -848,7 +876,7 @@ export function buildSquadSoldierModel(a: SharedUnitAssets): SquadSoldierInstanc
 
   root.add(leftLeg, rightLeg);
 
-  return { root, leftLeg, rightLeg, bodyMesh, headMesh, visorMesh };
+  return { root, leftLeg, rightLeg, bodyMesh, headMesh, visorMesh, gunMesh };
 }
 
 /**
