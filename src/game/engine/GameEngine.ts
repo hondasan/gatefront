@@ -108,6 +108,21 @@ export class GameEngine {
   private cameraShake = 0;
   private screenFlash: { tone: 'damage' | 'cyan' | 'gold'; ttl: number; maxTtl: number } | null = null;
   private gateStepCombo = 0;
+  private feverGauge = 0;
+  private feverTimer = 0;
+  private scoreOrbs: Array<{
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    age: number;
+    scoreValue: number;
+    feverValue: number;
+  }> = [];
+  private orbPickupStreak = 0;
+  private orbStreakTimer = 0;
   private enemyProjectiles: Array<{
     fromX: number;
     fromY: number;
@@ -226,6 +241,12 @@ export class GameEngine {
     this.cameraShake = 0;
     this.screenFlash = null;
     this.gateStepCombo = 0;
+    this.feverGauge = 0;
+    this.feverTimer = 0;
+    this.scoreOrbs = [];
+    this.orbPickupStreak = 0;
+    this.orbStreakTimer = 0;
+    this.audio.setFeverMode(false);
     this.runSummary = null;
     this.lastCaptainEvoTier = 0;
     this.upgradeSystem = new UpgradeSystem();
@@ -319,6 +340,12 @@ export class GameEngine {
     this.cameraShake = 0;
     this.screenFlash = null;
     this.gateStepCombo = 0;
+    this.feverGauge = 0;
+    this.feverTimer = 0;
+    this.scoreOrbs = [];
+    this.orbPickupStreak = 0;
+    this.orbStreakTimer = 0;
+    this.audio.setFeverMode(false);
     this.lastCaptainEvoTier = this.getCaptainEvolutionTier();
     this.gateSystem.spawnPair(this.tier, this.rng, -54, this.upgradeSystem.state.primaryWeaponIds);
 
@@ -361,6 +388,12 @@ export class GameEngine {
     this.cameraShake = 0;
     this.screenFlash = null;
     this.gateStepCombo = 0;
+    this.feverGauge = 0;
+    this.feverTimer = 0;
+    this.scoreOrbs = [];
+    this.orbPickupStreak = 0;
+    this.orbStreakTimer = 0;
+    this.audio.setFeverMode(false);
     this.runSummary = null;
     this.lastCaptainEvoTier = 0;
     this.audio.setPaused(false);
@@ -422,6 +455,7 @@ export class GameEngine {
       for (const syn of res.newlyActivatedSynergies) {
         this.showAlert(`自動連携発動: ${syn.name}`, 'gold', syn.description);
       }
+      this.handleEquipmentAwakening(eff.grantEquipmentId, res.awakeningTier);
       this.syncUnlockedEquipment();
     }
     if (eff.damagePct) this.bonusDamagePct += eff.damagePct;
@@ -503,6 +537,7 @@ export class GameEngine {
       bonusBullets: this.bonusBullets,
       bonusRange: this.bonusRange,
       overdriveActive: this.dodgeSystem.overdriveTimer > 0,
+      feverActive: this.feverTimer > 0,
       upgrades: this.upgradeSystem,
     });
   }
@@ -529,6 +564,10 @@ export class GameEngine {
       this.screenFlash.ttl -= dt;
       if (this.screenFlash.ttl <= 0) this.screenFlash = null;
     }
+    if (this.orbStreakTimer > 0) {
+      this.orbStreakTimer = Math.max(0, this.orbStreakTimer - dt);
+      if (this.orbStreakTimer <= 0) this.orbPickupStreak = 0;
+    }
     if (this.statToasts.length > 0) {
       this.statToasts = this.statToasts
         .map((t) => ({ ...t, ttl: t.ttl - dt }))
@@ -554,6 +593,16 @@ export class GameEngine {
     }
 
     this.elapsedSec += dt;
+    const feverWasActive = this.feverTimer > 0;
+    if (this.feverTimer > 0) {
+      this.feverTimer = Math.max(0, this.feverTimer - dt);
+      if (this.feverTimer <= 0 && feverWasActive) {
+        this.audio.setFeverMode(false);
+        this.emitHud();
+      }
+    }
+    const feverActive = this.feverTimer > 0;
+    const feverScoreMul = feverActive ? 2 : 1;
     const stats = this.getCurrentStats();
     const moveSpeed = 13.2 * stats.moveSpeedMul;
 
@@ -707,10 +756,36 @@ export class GameEngine {
       this.audio.playBossBreak();
       this.showAlert('ゴールド弱点 破壊!', 'gold');
     }
+    if (bossOutcome.deathStarted) {
+      this.loop.triggerSlowMotion(0.32, 0.65);
+      this.addCameraShake(0.95);
+      this.triggerScreenFlash('gold', 0.45);
+      this.audio.playBossBreak();
+      this.showAlert('OVERKILL FINISH!!', 'gold', '連続爆破フィニッシュ!');
+    }
+    for (const ex of bossOutcome.deathExplosions) {
+      this.audio.playExplosion(2);
+      this.addCameraShake(0.8);
+      this.pendingBursts.push({
+        x: ex.x,
+        y: ex.y,
+        z: ex.z,
+        color: '#facc15',
+        count: 24,
+        speed: 10,
+      });
+      this.pendingShockwaves.push({
+        x: ex.x,
+        z: ex.z,
+        color: '#fb923c',
+        maxRadius: 4.5,
+      });
+      this.spawnScoreOrbs(ex.x, ex.z, 7, 150, 2.0);
+    }
     if (bossOutcome.defeated) {
       this.bossKills += 1;
       this.nextBossDistance += 750;
-      this.score += Math.round(bossOutcome.scoreReward * this.bonusScoreMul);
+      this.score += Math.round(bossOutcome.scoreReward * this.bonusScoreMul * feverScoreMul);
       this.upgradeSystem.grantGrowthPoints(4);
       this.audio.playBossBreak();
       this.addCameraShake(0.95);
@@ -730,7 +805,8 @@ export class GameEngine {
       this.encounterSystem,
       this.bossSystem,
       this.gateInvertSpeedMul,
-      this.rng
+      this.rng,
+      feverActive
     );
     if (combatOutcome.shotsFired > 0) {
       this.muzzleFlashTimer = 0.08;
@@ -752,9 +828,16 @@ export class GameEngine {
       this.addCameraShake(0.45);
       this.loop.triggerHitStop(0.05, 0.12);
       this.triggerScreenFlash('cyan', 0.26);
-      this.score += Math.round(350 * combatOutcome.gatesInverted * this.bonusScoreMul);
+      this.addFeverGauge(12 * combatOutcome.gatesInverted);
+      this.score += Math.round(350 * combatOutcome.gatesInverted * this.bonusScoreMul * feverScoreMul);
       this.showAlert('赤ゲート反転 成功!', 'safe', 'マイナスゲートがプラス強化へ変化!');
       this.emitHud();
+    }
+    if (combatOutcome.barrelExplosions > 0) {
+      this.audio.playExplosion(combatOutcome.barrelExplosions);
+      this.addCameraShake(0.65);
+      this.loop.triggerHitStop(0.04, 0.15);
+      this.addFeverGauge(8 * combatOutcome.barrelExplosions);
     }
     if (combatOutcome.bossPartsBroken.length > 0) {
       this.audio.playBossBreak();
@@ -780,12 +863,18 @@ export class GameEngine {
       this.armor = Math.min(this.maxArmor, this.armor + combatOutcome.armorFromRegen);
     }
 
+    for (const kp of combatOutcome.killedPositions) {
+      const orbCount = kp.isElite ? 5 : kp.isBarrel ? 4 : 1;
+      this.spawnScoreOrbs(kp.x, kp.z, orbCount, kp.isElite ? 60 : 35, kp.isElite ? 2.5 : 1.5);
+    }
+
     for (const k of combatOutcome.kills) {
-      this.score += Math.round(k.score * this.bonusScoreMul);
+      this.score += Math.round(k.score * this.bonusScoreMul * feverScoreMul);
       this.supportCharge = Math.min(
         100,
         this.supportCharge + k.support * stats.supportChargeMul
       );
+      this.addFeverGauge(k.isElite ? 10 : 2.8);
       this.audio.playKill(this.combatSystem.combo);
       if (k.isElite) {
         this.addCameraShake(0.28);
@@ -796,6 +885,44 @@ export class GameEngine {
         this.score += 320;
         this.showAlert('防衛ライン 危機解除!', 'safe');
       }
+    }
+
+    // スコアオーブのマグネット吸引更新
+    if (this.scoreOrbs.length > 0) {
+      const survivingOrbs: typeof this.scoreOrbs = [];
+      for (const orb of this.scoreOrbs) {
+        orb.age += dt;
+        if (orb.age < 0.25) {
+          orb.vy -= 20 * dt;
+          orb.x += orb.vx * dt;
+          orb.y += orb.vy * dt;
+          orb.z += orb.vz * dt;
+          if (orb.y < 0.28) {
+            orb.y = 0.28;
+            orb.vy = Math.abs(orb.vy) * 0.45;
+          }
+        } else {
+          const dx = this.playerX - orb.x;
+          const dy = 0.9 - orb.y;
+          const dz = 0 - orb.z;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist <= 1.15) {
+            this.score += Math.round(orb.scoreValue * this.bonusScoreMul * feverScoreMul);
+            this.addFeverGauge(orb.feverValue);
+            this.audio.playOrbPickup(this.orbPickupStreak++);
+            this.orbStreakTimer = 0.45;
+            continue;
+          }
+          const pullSpeed = Math.min(48, 22 + (orb.age - 0.25) * 45);
+          orb.x += (dx / dist) * pullSpeed * dt;
+          orb.y += (dy / dist) * pullSpeed * dt;
+          orb.z += (dz / dist) * pullSpeed * dt;
+        }
+        if (orb.age < 5.0) {
+          survivingOrbs.push(orb);
+        }
+      }
+      this.scoreOrbs = survivingOrbs;
     }
     if (combatOutcome.particleBursts.length > 0) {
       this.pendingBursts.push(...combatOutcome.particleBursts);
@@ -846,7 +973,8 @@ export class GameEngine {
       tier: this.tier,
     });
     if (dodgeOutcome.justDodges > 0) {
-      this.score += 240 * dodgeOutcome.justDodges;
+      this.score += 240 * dodgeOutcome.justDodges * feverScoreMul;
+      this.addFeverGauge(15 * dodgeOutcome.justDodges);
       this.loop.triggerSlowMotion(0.34, 0.38);
       this.audio.playDodgeSlow();
       this.showAlert('ジャスト回避! +240', 'overdrive', 'スローモーション発動');
@@ -920,30 +1048,45 @@ export class GameEngine {
   }
 
   private applyGateOutcome(g: ReturnType<GateSystem['advanceAndCheckPass']>[number]): void {
-    this.audio.playGatePass(g.positive);
-    this.pendingShockwaves.push({
-      x: this.playerX,
-      z: 0,
-      color: g.positive ? '#22d3ee' : '#ef4444',
-      maxRadius: 2.8,
-    });
+    if (g.isJackpot) {
+      this.audio.playJackpot();
+      this.triggerScreenFlash('gold', 0.38);
+      this.addCameraShake(0.55);
+      this.addFeverGauge(14);
+      this.pendingShockwaves.push({
+        x: this.playerX,
+        z: 0,
+        color: '#facc15',
+        maxRadius: 3.8,
+      });
+    } else {
+      this.audio.playGatePass(g.positive);
+      this.pendingShockwaves.push({
+        x: this.playerX,
+        z: 0,
+        color: g.positive ? '#22d3ee' : '#ef4444',
+        maxRadius: 2.8,
+      });
+    }
     if (g.label) {
       this.pushToast(
         `${g.positive ? '↑' : '↓'} ${g.label}`,
-        g.positive ? 'mint' : 'warn'
+        g.isJackpot ? 'gold' : g.positive ? 'mint' : 'warn'
       );
       this.pushFloatingText({
         x: this.playerX,
         y: 2.35,
         z: -0.4,
-        text: `${g.label}!`,
-        color: g.positive ? '#34d399' : '#fb7185',
-        scale: 1.3,
+        text: g.isJackpot ? `JACKPOT ${g.label}!` : `${g.label}!`,
+        color: g.isJackpot ? '#facc15' : g.positive ? '#34d399' : '#fb7185',
+        scale: g.isJackpot ? 1.45 : 1.3,
       });
     }
     if (g.soldiersMultiplier > 1) {
       const current = this.combatSystem.soldiersCount;
-      this.combatSystem.addSoldiers(current === 0 ? 2 : current * (g.soldiersMultiplier - 1));
+      this.combatSystem.addSoldiers(
+        current === 0 ? g.soldiersMultiplier : current * (g.soldiersMultiplier - 1)
+      );
     }
     if (g.soldiersDelta !== 0) this.combatSystem.addSoldiers(g.soldiersDelta);
     if (g.fireRatePctDelta !== 0) this.bonusFireRatePct += g.fireRatePctDelta;
@@ -982,6 +1125,7 @@ export class GameEngine {
     if (g.grantEquipmentId) {
       const res = this.upgradeSystem.grantEquipment(g.grantEquipmentId);
       this.syncUnlockedEquipment();
+      this.handleEquipmentAwakening(g.grantEquipmentId, res.awakeningTier);
       for (const syn of res.newlyActivatedSynergies) {
         this.showAlert(`自動連携発動: ${syn.name}`, 'gold', syn.description);
       }
@@ -1122,6 +1266,71 @@ export class GameEngine {
     this.alertTimer = 2.6;
   }
 
+  private addFeverGauge(amount: number): void {
+    if (this.feverTimer > 0 || amount <= 0) return;
+    this.feverGauge = Math.min(100, this.feverGauge + amount);
+    if (this.feverGauge >= 100) {
+      this.feverGauge = 0;
+      this.feverTimer = 8.0;
+      this.audio.setFeverMode(true);
+      this.audio.playOverdrive();
+      this.addCameraShake(0.65);
+      this.triggerScreenFlash('gold', 0.42);
+      this.showAlert('FEVER TIME!!', 'gold', '射速1.8倍・全貫通・スコア2倍（8秒）');
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.8,
+        z: 0,
+        text: 'FEVER TIME!!',
+        color: '#facc15',
+        scale: 1.5,
+      });
+    }
+  }
+
+  private spawnScoreOrbs(
+    x: number,
+    z: number,
+    count: number,
+    scoreEach: number,
+    feverEach: number
+  ): void {
+    for (let i = 0; i < count; i++) {
+      if (this.scoreOrbs.length >= 120) {
+        this.scoreOrbs.shift();
+      }
+      this.scoreOrbs.push({
+        x,
+        y: 0.9,
+        z,
+        vx: (this.rng.next() - 0.5) * 7.5,
+        vy: 4.5 + this.rng.next() * 3.5,
+        vz: (this.rng.next() - 0.5) * 5.0,
+        age: 0,
+        scoreValue: scoreEach,
+        feverValue: feverEach,
+      });
+    }
+  }
+
+  private handleEquipmentAwakening(equipmentId: string, awakeningTier: 0 | 1 | 2 | 3): void {
+    if (awakeningTier <= 0) return;
+    const eqName = EQUIPMENT_MAP[equipmentId]?.name ?? equipmentId;
+    const lvLabel = awakeningTier === 3 ? 'Lv15 最終覚醒' : awakeningTier === 2 ? 'Lv10 黄金覚醒' : 'Lv5 蒼炎覚醒';
+    this.audio.playOverdrive();
+    this.addCameraShake(0.42);
+    this.triggerScreenFlash('gold', 0.34);
+    this.showAlert(`武器覚醒! ${eqName}`, 'gold', `${lvLabel} — 弾サイズ・貫通・威力が大幅強化!`);
+    this.pushFloatingText({
+      x: this.playerX,
+      y: 2.65,
+      z: 0,
+      text: `AWAKENING Lv${awakeningTier * 5}!`,
+      color: '#38bdf8',
+      scale: 1.4,
+    });
+  }
+
   private addCameraShake(amount: number): void {
     this.cameraShake = Math.min(1.2, Math.max(this.cameraShake, amount));
   }
@@ -1185,9 +1394,7 @@ export class GameEngine {
     const soldierProgressInRank =
       this.combatSystem.soldiersCount === 0
         ? 0
-        : this.combatSystem.soldiersCount >= 24
-          ? 12
-          : this.combatSystem.soldiersCount % 12;
+        : this.combatSystem.soldiersCount % 10;
     const gatePreview = this.gateSystem.getUpcomingGatePreview(this.playerX, {
       soldiersCount: this.combatSystem.soldiersCount,
       maxHp: this.maxHp,
@@ -1242,6 +1449,9 @@ export class GameEngine {
       supportCooldownMax: this.supportCooldownMax,
       overdriveActive,
       overdriveRemaining: this.dodgeSystem.overdriveTimer,
+      feverGauge: Math.round(this.feverGauge),
+      feverActive: this.feverTimer > 0,
+      feverRemaining: this.feverTimer,
       dodgeStreak: this.dodgeSystem.dodgeStreak,
       primaryWeaponName: primaryName,
       primaryWeaponId: primaryId,
@@ -1289,23 +1499,17 @@ export class GameEngine {
     const distInStage = this.distance % 1000;
     const stageBlend = distInStage > 880 ? (distInStage - 880) / 120 : 0;
 
-    // 随伴兵士のフォーメーション位置算出（隊長後方の千鳥縦隊）
-    const soldiers: FrameSnapshot['soldiers'] = [];
-    const rank = this.combatSystem.getSoldierRank().rank;
-    const colCount = 5;
-    for (let i = 0; i < this.combatSystem.soldiersCount; i++) {
-      const row = Math.floor(i / colCount);
-      const col = i % colCount;
-      const stagger = row % 2 === 1 ? 0.23 : 0;
-      const sx = this.playerX + (col - 2) * 0.46 + stagger;
-      const sz = 0.85 + row * 0.58;
-      soldiers.push({
-        x: Math.max(-4.5, Math.min(4.5, sx)),
-        z: sz,
-        rank,
-        typeId: this.upgradeSystem.state.soldierTypeId,
-      });
-    }
+    // 随伴兵士のビジュアル部隊算出（100体ごとミニメック・10体ごとゴールド精鋭・最大32体圧縮）
+    const soldiers = this.combatSystem.getVisualSquad(
+      this.playerX,
+      this.upgradeSystem.state.soldierTypeId
+    );
+    const orbs = this.scoreOrbs.map((o) => ({
+      x: o.x,
+      y: o.y,
+      z: o.z,
+      scale: o.age >= 0.25 ? 1.15 : 0.9,
+    }));
 
     const subweapons = this.upgradeSystem.state.subweaponIds.map((id, idx) => ({
       id,
@@ -1364,8 +1568,10 @@ export class GameEngine {
       muzzleFlash: this.muzzleFlashTimer > 0 ? this.muzzleFlashTimer / 0.08 : 0,
       dangerState: { inDanger, escapeDir },
       overdriveActive: this.dodgeSystem.overdriveTimer > 0,
+      feverActive: this.feverTimer > 0,
       primaryWeaponId: this.upgradeSystem.state.primaryWeaponIds[0] ?? 'primary_blue_falcon',
       soldiers,
+      orbs,
       subweapons,
       summons,
       gates: this.gateSystem.getSnapshots(),

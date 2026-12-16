@@ -83,23 +83,29 @@ describe('GateSystem & CombatSystem', () => {
     expect(outcomes[0].growthPointEarned).toBe(1);
   });
 
-  it('兵士は最大24名まで増員され12人編成ごとにランクアップする', () => {
+  it('兵士は24名上限なく増員でき、10体ごと精鋭合体・100体ごとミニメック合体で最大32体へ視覚圧縮される', () => {
     const combat = new CombatSystem();
     expect(combat.getSoldierRank().label).toBe('ソロ作戦');
 
-    combat.addSoldiers(10);
-    expect(combat.soldiersCount).toBe(10);
-    expect(combat.getSoldierRank().rank).toBe(0);
-
-    combat.addSoldiers(5);
-    expect(combat.soldiersCount).toBe(15);
+    combat.addSoldiers(12);
+    expect(combat.soldiersCount).toBe(12);
     expect(combat.getSoldierRank().rank).toBe(1);
-    expect(combat.getSoldierRank().label).toBe('スカウト Lv1');
+    expect(combat.getSoldierRank().label).toBe('ゴールド精鋭隊');
 
-    combat.addSoldiers(20);
-    expect(combat.soldiersCount).toBe(24);
-    expect(combat.getSoldierRank().rank).toBe(2);
-    expect(combat.getSoldierRank().label).toBe('ヴァンガード Lv2');
+    combat.addSoldiers(140);
+    expect(combat.soldiersCount).toBe(152);
+    expect(combat.getSoldierRank().rank).toBe(3);
+    expect(combat.getSoldierRank().label).toBe('ミニメック軍団');
+
+    const squad = combat.getVisualSquad(0, 'soldier_assault');
+    expect(squad.filter((s) => s.tier === 'mech')).toHaveLength(1);
+    expect(squad.filter((s) => s.tier === 'elite')).toHaveLength(5);
+    expect(squad.filter((s) => s.tier === 'normal')).toHaveLength(2);
+    expect(squad.length).toBeLessThanOrEqual(32);
+
+    // 1000体でも視覚数は32体以内
+    combat.addSoldiers(900);
+    expect(combat.getVisualSquad(0, 'soldier_assault').length).toBeLessThanOrEqual(32);
   });
 
   it('独行（兵士0名）かつ主武器Lv5以上で6回ごと・Lv8以上で4回ごとに装甲が回復し、単発被ダメ上限が80%に抑えられる', () => {
@@ -606,5 +612,63 @@ describe('GateSystem & CombatSystem', () => {
     const droneAtk = encounters.update(0.1, 0, 1, 10.8);
     expect(droneAtk.enemyAttacks).toHaveLength(1);
     expect(droneAtk.enemyAttacks[0].countdown).toBeGreaterThanOrEqual(1.75);
+  });
+
+  it('FEVER射速1.8倍＆全貫通・爆発ドラム缶連鎖爆破・ジャックポット門スロット昇格が機能する', () => {
+    const rng = new SeededRandom(77);
+    const combat = new CombatSystem();
+    const upgrades = new UpgradeSystem();
+    const gates = new GateSystem();
+    const encounters = new EncounterSystem();
+    const boss = new BossSystem();
+
+    const normalStats = combat.computeStats({
+      baseDamagePct: 100,
+      bonusDamagePct: 0,
+      bonusFireRatePct: 0,
+      baseBullets: 1,
+      bonusBullets: 0,
+      bonusRange: 0,
+      overdriveActive: false,
+      feverActive: false,
+      upgrades,
+    });
+    const feverStats = combat.computeStats({
+      baseDamagePct: 100,
+      bonusDamagePct: 0,
+      bonusFireRatePct: 0,
+      baseBullets: 1,
+      bonusBullets: 0,
+      bonusRange: 0,
+      overdriveActive: false,
+      feverActive: true,
+      upgrades,
+    });
+    expect(feverStats.fireRatePct).toBe(Math.round(normalStats.fireRatePct * 1.8));
+
+    combat.update(0.05, 0, feverStats, upgrades, gates, encounters, boss, 1, rng, true);
+    expect(combat.bullets.some((b) => b.pierceLeft >= 99)).toBe(true);
+
+    // 爆発ドラム缶の連鎖爆破（半径6.5）
+    combat.bullets = [];
+    const b1 = encounters.spawnEnemy({ kind: 'barrel', x: 0, z: -10, maxHp: 20, vz: 0 });
+    const b2 = encounters.spawnEnemy({ kind: 'barrel', x: 3.5, z: -12, maxHp: 20, vz: 0 });
+    const nearbyRobo = encounters.spawnEnemy({ kind: 'robot', x: 4.0, z: -14, maxHp: 80, vz: 0 });
+    b1.hp = 0; // 1つ目を撃破状態にして連鎖発火を検証
+    const barrelOut = combat.update(1 / 60, 0, normalStats, upgrades, gates, encounters, boss, 1, rng, false);
+    expect(barrelOut.barrelExplosions).toBe(2);
+    expect(b2.hp).toBeLessThanOrEqual(0);
+    expect(nearbyRobo.hp).toBeLessThanOrEqual(0);
+
+    // ジャックポット門（+1 → +2 → +4 → ×2 → ×3）
+    const jp = gates.createJackpotGate(0, -10, 1);
+    gates.gates.push(jp);
+    for (let s = 0; s < 4; s++) {
+      gates.applyBulletHitToGateDetailed(jp, 30, 1);
+    }
+    expect(gates.formatGateLabel(jp).main).toBe('×3');
+    const jpPass = gates.advanceAndCheckPass(20, 0.6, 0, { isSolo: false, primaryMaxLevel: 1 });
+    expect(jpPass[0].isJackpot).toBe(true);
+    expect(jpPass[0].soldiersMultiplier).toBe(3);
   });
 });

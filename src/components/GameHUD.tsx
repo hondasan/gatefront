@@ -30,12 +30,20 @@ export function GameHUD() {
           }}
         />
       )}
+      {hud.feverActive && (
+        <>
+          <div className="pointer-events-none fixed inset-0 z-0 animate-pulse border-4 border-amber-400/75 shadow-[inset_0_0_55px_rgba(250,204,21,0.45)]" />
+          <div className="pointer-events-none fixed left-1/2 top-20 z-20 -translate-x-1/2 animate-bounce whitespace-nowrap rounded-full border-2 border-amber-300 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-4 py-0.5 text-xs font-black tracking-wider text-slate-950 shadow-[0_0_24px_rgba(250,204,21,0.9)] sm:top-24 sm:text-sm">
+            FEVER TIME!! {hud.feverRemaining.toFixed(1)}s · スコア2倍
+          </div>
+        </>
+      )}
       {/* 上段エリア: モバイルは2段（上段左右: HP/スコア、下段中央: ステージ/ボス）、PC(md以上)は1行3列 */}
       <div className="grid grid-cols-2 items-start gap-1.5 md:flex md:items-start md:justify-between md:gap-2">
         {/* 左上: HP・部隊・装甲7マス・階級進捗・コンボ */}
         <div className="order-1 flex flex-col gap-1">
           <div className="hud-panel hud-cut-tr flex items-center gap-2 px-2 py-1.5 sm:min-w-[235px] sm:px-2.5 sm:py-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-sky-400/60 bg-gradient-to-b from-blue-600 to-slate-900 text-xs font-black text-amber-300 shadow sm:h-10 sm:w-10 sm:text-sm">
+            <div className="flex h-8 min-w-[2rem] shrink-0 items-center justify-center rounded-md border border-sky-400/60 bg-gradient-to-b from-blue-600 to-slate-900 px-1.5 text-xs font-black text-amber-300 shadow sm:h-10 sm:min-w-[2.5rem] sm:text-sm">
               {hud.soldiersCount > 0 ? hud.soldiersCount : 'YOU'}
             </div>
             <div className="min-w-0 flex-1">
@@ -55,9 +63,7 @@ export function GameHUD() {
                     : `兵士 ${hud.soldiersCount} · ${hud.bulletsPerShot}発`}
                 </span>
                 <span className="shrink-0 text-amber-300">
-                  {hud.soldiersCount > 0 && hud.soldiersCount < 24
-                    ? `${hud.soldierRankName} ${hud.soldierProgressInRank}/12`
-                    : hud.soldierRankName}
+                  {hud.soldierRankName}
                 </span>
               </div>
             </div>
@@ -104,8 +110,8 @@ export function GameHUD() {
           )}
         </div>
 
-        {/* 中央上: 通常時進行＆両路圧力 ／ ボス戦時10セグメントHPバー */}
-        <div className="order-3 col-span-2 flex justify-center md:order-2 md:col-span-1">
+        {/* 中央上: 通常時進行＆両路圧力 ／ ボス戦時10セグメントHPバー ＋ FEVERゲージ */}
+        <div className="order-3 col-span-2 flex flex-col items-center gap-1 md:order-2 md:col-span-1">
           {hud.bossHud ? (
             <div className="hud-panel hud-cut-center flex w-full max-w-[340px] flex-col items-center px-4 py-1.5 sm:min-w-[260px] sm:px-5 sm:py-2">
               <div className="flex w-full items-center justify-between gap-2 text-[11px] font-black sm:text-xs">
@@ -175,6 +181,36 @@ export function GameHUD() {
               </div>
             </div>
           )}
+
+          {/* ネオン FEVER ゲージ */}
+          <div className="hud-panel flex w-56 items-center gap-2 rounded-full px-3 py-0.5 sm:w-64">
+            <span
+              className={`shrink-0 text-[9px] font-black tracking-wider sm:text-[10px] ${
+                hud.feverActive ? 'animate-pulse text-amber-300' : 'text-cyan-300'
+              }`}
+            >
+              {hud.feverActive ? 'FEVER!!' : 'FEVER'}
+            </span>
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-900/90">
+              <div
+                className={`h-full transition-all duration-100 ${
+                  hud.feverActive
+                    ? 'bg-gradient-to-r from-amber-300 via-orange-400 to-rose-400'
+                    : 'bg-gradient-to-r from-cyan-400 via-sky-400 to-amber-300'
+                }`}
+                style={{
+                  width: `${
+                    hud.feverActive
+                      ? Math.max(0, Math.min(100, (hud.feverRemaining / 8) * 100))
+                      : Math.max(0, Math.min(100, hud.feverGauge))
+                  }%`,
+                }}
+              />
+            </div>
+            <span className="w-8 shrink-0 text-right font-mono text-[9px] font-black text-amber-200 sm:text-[10px]">
+              {hud.feverActive ? `${hud.feverRemaining.toFixed(1)}s` : `${hud.feverGauge}%`}
+            </span>
+          </div>
         </div>
 
         {/* 右上: スコア・音量・一時停止・威力/射速/射程・フローティングトースト */}

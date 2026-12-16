@@ -90,6 +90,7 @@ interface BossEmissiveTarget {
   baseColor: THREE.Color;
   baseEmissive: THREE.Color;
   baseIntensity: number;
+  isEmissivePart: boolean;
 }
 
 interface BossVisualBundle {
@@ -102,6 +103,10 @@ interface BossVisualBundle {
   isGlb: boolean;
   lastLeftVisible: boolean;
   lastRightVisible: boolean;
+  auraRing?: THREE.Object3D;
+  leftShieldRing?: THREE.Object3D;
+  rightShieldRing?: THREE.Object3D;
+  jetFlames?: THREE.Object3D[];
 }
 
 export class BattleRenderer {
@@ -118,6 +123,8 @@ export class BattleRenderer {
 
   private ambientLight = new THREE.HemisphereLight('#e2ecf8', '#334155', 1.45);
   private sunLight = new THREE.DirectionalLight('#fff9f0', 1.8);
+  private rimLightCyan = new THREE.DirectionalLight('#38bdf8', 1.35);
+  private rimLightWarm = new THREE.DirectionalLight('#fb923c', 0.95);
 
   // 環境ループ用
   private roadMesh!: THREE.Mesh;
@@ -165,6 +172,7 @@ export class BattleRenderer {
   private sharedUnitAssets!: SharedUnitAssets;
   private bulletCoreInstanced!: THREE.InstancedMesh;
   private bulletGlowInstanced!: THREE.InstancedMesh;
+  private orbInstanced!: THREE.InstancedMesh;
   private enemyPool = new Map<number, EnemyModelInstance>();
   private enemyFreePool = new Map<EnemyVisualKind, EnemyModelInstance[]>();
   private soldierPool: SoldierPoolItem[] = [];
@@ -279,6 +287,13 @@ export class BattleRenderer {
     this.sunLight.shadow.camera.top = 14;
     this.sunLight.shadow.camera.bottom = -36;
     this.scene.add(this.sunLight);
+
+    // 後方斜め上からのSFリムライト（ガンメタ装甲の輪郭をシャープに際立たせる）
+    this.rimLightCyan.position.set(16, 14, -26);
+    this.rimLightCyan.castShadow = false;
+    this.rimLightWarm.position.set(-16, 10, -24);
+    this.rimLightWarm.castShadow = false;
+    this.scene.add(this.rimLightCyan, this.rimLightWarm);
 
     // 海面
     const waterTex = this.textures.getWaterTexture(initialStage.palette.waterColor);
@@ -569,8 +584,8 @@ export class BattleRenderer {
     );
     this.initInstancedMesh(this.bulletGlowInstanced);
 
-    // 随伴兵士モデルプール（最大24体）
-    for (let i = 0; i < 24; i++) {
+    // 随伴兵士モデルプール（最大32体・合体圧縮対応）
+    for (let i = 0; i < 32; i++) {
       const s = buildSquadSoldierModel(this.sharedUnitAssets);
       s.root.visible = false;
       this.scene.add(s.root);
@@ -584,6 +599,14 @@ export class BattleRenderer {
         baseHeadMat: s.headMesh.material as THREE.Material,
       });
     }
+
+    // スコア／ポイントオーブ（マグネット吸引・最大120個）
+    this.orbInstanced = new THREE.InstancedMesh(
+      new THREE.OctahedronGeometry(0.24, 0),
+      new THREE.MeshBasicMaterial({ color: '#fde047' }),
+      120
+    );
+    this.initInstancedMesh(this.orbInstanced);
 
     // ボス金色弱点ターゲットリング
     this.bossWeakPointGroup = new THREE.Group();
@@ -916,7 +939,12 @@ export class BattleRenderer {
       }
       const s = snap.soldiers[i];
       sModel.root.visible = true;
-      const sc = 0.86 + s.rank * 0.08;
+      const sc =
+        s.tier === 'mech'
+          ? 1.55
+          : s.tier === 'elite'
+            ? 1.25
+            : 0.86;
       const phase = snap.time * 11 + i * 0.9;
       const swing = Math.sin(phase);
       const bob = Math.abs(Math.cos(phase)) * 0.07;
@@ -927,17 +955,19 @@ export class BattleRenderer {
       sModel.rightLeg.rotation.x = -swing * 0.55;
 
       const bodyMat =
-        s.rank >= 2
+        s.tier === 'mech' || s.tier === 'elite' || s.rank >= 2
           ? this.sharedUnitAssets.matSoldierGold
           : s.rank >= 1
             ? this.sharedUnitAssets.matSoldierCyanHelm
             : sModel.baseBodyMat;
       const headMat =
-        s.rank >= 2
-          ? this.sharedUnitAssets.matSoldierGold
-          : s.rank >= 1
-            ? this.sharedUnitAssets.matSoldierCyanHelm
-            : sModel.baseHeadMat;
+        s.tier === 'mech'
+          ? this.sharedUnitAssets.matSoldierCyanHelm
+          : s.tier === 'elite' || s.rank >= 2
+            ? this.sharedUnitAssets.matSoldierGold
+            : s.rank >= 1
+              ? this.sharedUnitAssets.matSoldierCyanHelm
+              : sModel.baseHeadMat;
       if (sModel.bodyMesh.material !== bodyMat) sModel.bodyMesh.material = bodyMat;
       if (sModel.headMesh.material !== headMat) sModel.headMesh.material = headMat;
     }
@@ -999,7 +1029,7 @@ export class BattleRenderer {
       }
 
       const hover = e.kind === 'drone' ? Math.sin(snap.time * 6 + e.id) * 0.25 : 0;
-      const isStatic = e.kind === 'drone' || e.kind === 'barricade';
+      const isStatic = e.kind === 'drone' || e.kind === 'barricade' || e.kind === 'barrel';
       const walkPhase = snap.time * 9 + e.id * 0.7;
       const walkBob = isStatic ? 0 : Math.abs(Math.cos(walkPhase)) * 0.06;
       const swing = isStatic ? 0 : Math.sin(walkPhase) * 0.5;
@@ -1019,6 +1049,20 @@ export class BattleRenderer {
       if (inst.rightArm) inst.rightArm.rotation.x = swing * 0.6;
       if (inst.rotors) {
         for (const r of inst.rotors) r.rotation.z = snap.time * 14;
+      }
+      if (inst.turret) {
+        inst.turret.rotation.y = Math.sin(snap.time * 2.4 + e.id) * 0.35;
+      }
+      if (inst.coreOrb) {
+        const pulse = 1 + Math.sin(snap.time * 10 + e.id) * 0.14;
+        inst.coreOrb.scale.setScalar(pulse);
+      }
+      if (inst.auraRing) {
+        inst.auraRing.rotation.z = snap.time * 3.0;
+      }
+      if (inst.beacon) {
+        const blink = 0.75 + Math.sin(snap.time * 16 + e.id) * 0.45;
+        inst.beacon.scale.setScalar(Math.max(0.4, blink) * 1.35);
       }
       if (inst.shieldRing) inst.shieldRing.visible = e.shielded;
 
@@ -1065,6 +1109,19 @@ export class BattleRenderer {
       m.position.set(p.x, p.y, p.z);
       m.scale.setScalar(1 + Math.sin(snap.time * 18 + i) * 0.15);
     }
+
+    // スコアオーブ InstancedMesh 同期
+    const orbCount = Math.min(120, snap.orbs.length);
+    this.orbInstanced.count = orbCount;
+    for (let i = 0; i < orbCount; i++) {
+      const o = snap.orbs[i];
+      this.dummy.position.set(o.x, o.y, o.z);
+      this.dummy.rotation.set(snap.time * 5 + i, snap.time * 7 + i, 0);
+      this.dummy.scale.setScalar(o.scale);
+      this.dummy.updateMatrix();
+      this.orbInstanced.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.orbInstanced.instanceMatrix.needsUpdate = true;
 
     // 副武器＆召喚物
     this.syncDynamicEquipmentMeshes(snap);
@@ -1196,13 +1253,15 @@ export class BattleRenderer {
       bundle.group.position.set(g.x + shakeX, 0, g.z);
 
       const frameColor =
-        g.visualType === 'red'
-          ? '#ef4444'
-          : g.visualType === 'green' || g.visualType === 'subweapon'
-            ? '#10b981'
-            : g.visualType === 'summon'
-              ? '#f97316'
-              : '#38bdf8';
+        g.visualType === 'jackpot'
+          ? '#facc15'
+          : g.visualType === 'red'
+            ? '#ef4444'
+            : g.visualType === 'green' || g.visualType === 'subweapon'
+              ? '#10b981'
+              : g.visualType === 'summon'
+                ? '#f97316'
+                : '#38bdf8';
 
       if (g.hitFlash > 0.2) {
         bundle.frameMat.color.set('#fde047');
@@ -1460,30 +1519,222 @@ export class BattleRenderer {
     }
   }
 
-  private createBossBundleFromGlb(template: THREE.Group): BossVisualBundle {
-    const root = template.clone(true);
+  private applyBossPbrMaterialOverrides(root: THREE.Group, bossId: BossId): BossEmissiveTarget[] {
     const emissiveTargets: BossEmissiveTarget[] = [];
 
     root.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        mesh.castShadow = true;
-        if (mesh.material && !Array.isArray(mesh.material)) {
-          const clonedMat = mesh.material.clone();
-          mesh.material = clonedMat;
-          if (clonedMat instanceof THREE.MeshStandardMaterial) {
-            emissiveTargets.push({
-              mat: clonedMat,
-              baseColor: clonedMat.color.clone(),
-              baseEmissive: clonedMat.emissive.clone(),
-              baseIntensity: clonedMat.emissiveIntensity,
-            });
-          }
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      mesh.castShadow = true;
+      if (!mesh.material || Array.isArray(mesh.material)) return;
+
+      const mat = mesh.material.clone();
+      mesh.material = mat;
+      if (!(mat instanceof THREE.MeshStandardMaterial)) return;
+
+      const name = mat.name || '';
+      let isEmissivePart = false;
+
+      // GLB 内不正 texCoord(-1) による白化を防ぐため、テクスチャをリセットして純PBR発色を確定
+      if (mat.map) {
+        mat.map = null;
+      }
+
+      if (bossId === 'giant_claw') {
+        if (name.includes('Armor')) {
+          mat.color.set('#b91c1c');
+          mat.metalness = 0.55;
+          mat.roughness = 0.32;
+          mat.emissive.set('#450a0a');
+          mat.emissiveIntensity = 0.25;
+        } else if (name.includes('Dark')) {
+          mat.color.set('#1e293b');
+          mat.metalness = 0.72;
+          mat.roughness = 0.34;
+          mat.emissive.set('#020617');
+          mat.emissiveIntensity = 0.1;
+        } else if (name.includes('Hazard')) {
+          mat.color.set('#facc15');
+          mat.metalness = 0.45;
+          mat.roughness = 0.3;
+          mat.emissive.set('#713f12');
+          mat.emissiveIntensity = 0.15;
+        } else if (name.includes('Core')) {
+          mat.color.set('#fb923c');
+          mat.metalness = 0.15;
+          mat.roughness = 0.2;
+          mat.emissive.set('#f59e0b');
+          mat.emissiveIntensity = 1.4;
+          isEmissivePart = true;
+        } else if (name.includes('Shield')) {
+          mat.color.set('#f97316');
+          mat.metalness = 0.2;
+          mat.roughness = 0.25;
+          mat.emissive.set('#ea580c');
+          mat.emissiveIntensity = 1.2;
+          isEmissivePart = true;
+        } else if (name.includes('Steel')) {
+          mat.color.set('#94a3b8');
+          mat.metalness = 0.78;
+          mat.roughness = 0.26;
+        } else if (mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9) {
+          mat.color.set('#475569');
+        }
+      } else if (bossId === 'molten_dread') {
+        if (name.includes('Armor')) {
+          mat.color.set('#292524');
+          mat.metalness = 0.55;
+          mat.roughness = 0.38;
+          mat.emissive.set('#431407');
+          mat.emissiveIntensity = 0.25;
+        } else if (name.includes('Dark')) {
+          mat.color.set('#0c0a09');
+          mat.metalness = 0.72;
+          mat.roughness = 0.4;
+          mat.emissive.set('#000000');
+          mat.emissiveIntensity = 0;
+        } else if (name.includes('Lava')) {
+          mat.color.set('#fb923c');
+          mat.metalness = 0.1;
+          mat.roughness = 0.2;
+          mat.emissive.set('#ea580c');
+          mat.emissiveIntensity = 1.5;
+          isEmissivePart = true;
+        } else if (name.includes('Gold')) {
+          mat.color.set('#facc15');
+          mat.metalness = 0.68;
+          mat.roughness = 0.28;
+        } else if (name.includes('Steel')) {
+          mat.color.set('#64748b');
+          mat.metalness = 0.78;
+          mat.roughness = 0.26;
+        } else if (mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9) {
+          mat.color.set('#292524');
+        }
+      } else {
+        // azure_valkyrie
+        if (name.includes('Armor')) {
+          mat.color.set('#1e3a8a');
+          mat.metalness = 0.58;
+          mat.roughness = 0.3;
+          mat.emissive.set('#0c4a6e');
+          mat.emissiveIntensity = 0.22;
+        } else if (name.includes('Dark')) {
+          mat.color.set('#0f172a');
+          mat.metalness = 0.68;
+          mat.roughness = 0.36;
+        } else if (name.includes('Silver')) {
+          mat.color.set('#cbd5e1');
+          mat.metalness = 0.75;
+          mat.roughness = 0.24;
+        } else if (name.includes('Cyan')) {
+          mat.color.set('#38bdf8');
+          mat.metalness = 0.15;
+          mat.roughness = 0.2;
+          mat.emissive.set('#0284c7');
+          mat.emissiveIntensity = 1.45;
+          isEmissivePart = true;
+        } else if (name.includes('Rose')) {
+          mat.color.set('#fb7185');
+          mat.metalness = 0.15;
+          mat.roughness = 0.2;
+          mat.emissive.set('#e11d48');
+          mat.emissiveIntensity = 1.45;
+          isEmissivePart = true;
+        } else if (mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9) {
+          mat.color.set('#1e3a8a');
         }
       }
+
+      mat.needsUpdate = true;
+      emissiveTargets.push({
+        mat,
+        baseColor: mat.color.clone(),
+        baseEmissive: mat.emissive.clone(),
+        baseIntensity: mat.emissiveIntensity,
+        isEmissivePart,
+      });
     });
 
-    return {
+    return emissiveTargets;
+  }
+
+  private attachBossRaidEffects(bundle: BossVisualBundle, bossId: BossId): void {
+    // 足元の巨大回転・戦術魔法陣風オーラリング
+    const auraGroup = new THREE.Group();
+    auraGroup.position.set(0, 0.16, 0);
+    const auraColor = bossId === 'azure_valkyrie' ? '#38bdf8' : '#ef4444';
+    const outerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.4, 0.08, 8, 40),
+      new THREE.MeshBasicMaterial({
+        color: auraColor,
+        transparent: true,
+        opacity: 0.72,
+      })
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(3.3, 0.05, 8, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#f97316',
+        transparent: true,
+        opacity: 0.6,
+      })
+    );
+    innerRing.rotation.x = -Math.PI / 2;
+    const darkDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(4.3, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#090205',
+        transparent: true,
+        opacity: 0.35,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    darkDisc.rotation.x = -Math.PI / 2;
+    auraGroup.add(darkDisc, outerRing, innerRing);
+    bundle.root.add(auraGroup);
+    bundle.auraRing = auraGroup;
+
+    // 左右破壊可能部位の周囲に回転する橙色シールドリング
+    const shieldGeo = new THREE.TorusGeometry(1.15, 0.075, 8, 28);
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: '#fb923c',
+      transparent: true,
+      opacity: 0.88,
+    });
+    const leftRing = new THREE.Mesh(shieldGeo, shieldMat);
+    leftRing.position.set(-2.55, 1.6, 1.05);
+    const rightRing = new THREE.Mesh(shieldGeo, shieldMat);
+    rightRing.position.set(2.55, 1.6, 1.05);
+    bundle.root.add(leftRing, rightRing);
+    bundle.leftShieldRing = leftRing;
+    bundle.rightShieldRing = rightRing;
+
+    // 背面ジェット噴射炎
+    const jetMat = new THREE.MeshBasicMaterial({
+      color: bossId === 'azure_valkyrie' ? '#38bdf8' : '#fb923c',
+      transparent: true,
+      opacity: 0.82,
+    });
+    const jetGeo = new THREE.ConeGeometry(0.36, 1.4, 10);
+    jetGeo.rotateX(-Math.PI / 2);
+    const flames: THREE.Object3D[] = [];
+    for (const jx of [-1.1, 1.1]) {
+      const f = new THREE.Mesh(jetGeo, jetMat);
+      f.position.set(jx, 2.0, -2.35);
+      bundle.root.add(f);
+      flames.push(f);
+    }
+    bundle.jetFlames = flames;
+  }
+
+  private createBossBundleFromGlb(template: THREE.Group, bossId: BossId): BossVisualBundle {
+    const root = template.clone(true);
+    const emissiveTargets = this.applyBossPbrMaterialOverrides(root, bossId);
+
+    const bundle: BossVisualBundle = {
       root,
       leftPart: root.getObjectByName('LeftPart') ?? new THREE.Group(),
       rightPart: root.getObjectByName('RightPart') ?? new THREE.Group(),
@@ -1494,6 +1745,8 @@ export class BattleRenderer {
       lastLeftVisible: true,
       lastRightVisible: true,
     };
+    this.attachBossRaidEffects(bundle, bossId);
+    return bundle;
   }
 
   private async ensureBossGlb(bossId: BossId): Promise<void> {
@@ -1505,9 +1758,10 @@ export class BattleRenderer {
 
     this.bossGlbTemplates.set(bossId, template);
 
-    // タイトル用巨大メカも GLB へ差し替え
+    // タイトル用巨大メカも GLB へ差し替え（PBR白飛び補正適用）
     if (bossId === 'giant_claw' && this.titleMechGroup) {
       const titleClone = template.clone(true);
+      this.applyBossPbrMaterialOverrides(titleClone, 'giant_claw');
       titleClone.position.copy(this.titleMechGroup.position);
       titleClone.rotation.copy(this.titleMechGroup.rotation);
       titleClone.scale.copy(this.titleMechGroup.scale);
@@ -1519,7 +1773,7 @@ export class BattleRenderer {
 
     const existing = this.bossBundles.get(bossId);
     if (existing && !existing.isGlb) {
-      const next = this.createBossBundleFromGlb(template);
+      const next = this.createBossBundleFromGlb(template, bossId);
       next.root.visible = existing.root.visible;
       next.root.position.copy(existing.root.position);
       next.lastLeftVisible = existing.lastLeftVisible;
@@ -1584,7 +1838,7 @@ export class BattleRenderer {
     if (!bundle) {
       const glbTemplate = this.bossGlbTemplates.get(snap.boss.id);
       if (glbTemplate) {
-        bundle = this.createBossBundleFromGlb(glbTemplate);
+        bundle = this.createBossBundleFromGlb(glbTemplate, snap.boss.id);
       } else {
         const proc = buildBossModel(snap.boss.id);
         bundle = {
@@ -1598,6 +1852,7 @@ export class BattleRenderer {
           lastLeftVisible: true,
           lastRightVisible: true,
         };
+        this.attachBossRaidEffects(bundle, snap.boss.id);
         void this.ensureBossGlb(snap.boss.id);
       }
       this.bossBundles.set(snap.boss.id, bundle);
@@ -1605,13 +1860,19 @@ export class BattleRenderer {
     }
 
     bundle.root.visible = true;
+    const isDying = snap.boss.dyingProgress !== undefined;
     const chargeShake =
-      snap.boss.attackCharge > 0.1 ? Math.sin(snap.time * 55) * 0.08 * snap.boss.attackCharge : 0;
+      isDying
+        ? Math.sin(snap.time * 68) * 0.22
+        : snap.boss.attackCharge > 0.1
+          ? Math.sin(snap.time * 55) * 0.08 * snap.boss.attackCharge
+          : 0;
     bundle.root.position.set(
       snap.boss.x + chargeShake,
       Math.sin(snap.time * 2.2) * 0.18,
       snap.boss.z
     );
+    bundle.root.rotation.z = isDying ? Math.sin(snap.time * 48) * 0.14 : 0;
 
     const leftPart = snap.boss.parts.find((p) => p.side === 'left');
     const rightPart = snap.boss.parts.find((p) => p.side === 'right');
@@ -1629,10 +1890,33 @@ export class BattleRenderer {
 
     bundle.leftPart.visible = leftVisible;
     bundle.rightPart.visible = rightVisible;
+    if (bundle.leftShieldRing) {
+      bundle.leftShieldRing.visible = leftVisible;
+      bundle.leftShieldRing.rotation.z = snap.time * 2.6;
+      bundle.leftShieldRing.rotation.y = Math.sin(snap.time * 1.8) * 0.3;
+    }
+    if (bundle.rightShieldRing) {
+      bundle.rightShieldRing.visible = rightVisible;
+      bundle.rightShieldRing.rotation.z = -snap.time * 2.6;
+      bundle.rightShieldRing.rotation.y = -Math.sin(snap.time * 1.8) * 0.3;
+    }
+    if (bundle.auraRing) {
+      bundle.auraRing.rotation.y = -snap.time * 0.9;
+      const auraPulse = 1.0 + Math.sin(snap.time * 4.5) * 0.05;
+      bundle.auraRing.scale.setScalar(auraPulse);
+    }
+    if (bundle.jetFlames) {
+      const jetPulse = 0.85 + Math.sin(snap.time * 28) * 0.25;
+      for (const jf of bundle.jetFlames) {
+        jf.scale.set(1, 1, jetPulse);
+      }
+    }
 
-    const coreScale = snap.boss.brokenState
-      ? 1.32 + Math.sin(snap.time * 14) * 0.16
-      : 1.0 + snap.boss.attackCharge * 0.25;
+    const coreScale = isDying
+      ? 1.55 + Math.sin(snap.time * 32) * 0.25
+      : snap.boss.brokenState
+        ? 1.32 + Math.sin(snap.time * 14) * 0.16
+        : 1.0 + snap.boss.attackCharge * 0.25;
     bundle.core.scale.setScalar(coreScale);
 
     if (bundle.weaponRig) {
@@ -1642,16 +1926,31 @@ export class BattleRenderer {
       }
     }
 
-    // 被弾フラッシュ＆攻撃前チャージ発光
-    const hitFlashing = snap.boss.hitFlash > 0.3;
+    // 攻撃チャージ中の火花パーティクル
+    if (snap.boss.attackCharge > 0.2 && Math.random() < 0.35) {
+      this.spawnBurstAndShockwave(
+        snap.boss.x + (Math.random() - 0.5) * 2.8,
+        1.7 + Math.random() * 0.8,
+        snap.boss.z + 1.2,
+        '#fb923c',
+        2,
+        4.5,
+        0.5
+      );
+    }
+
+    // 被弾フラッシュ（白飛びしない暖色控えめ発光）＆攻撃前チャージ発光
+    const hitFlashing = snap.boss.hitFlash > 0.25;
     const charging = snap.boss.attackCharge > 0.12;
     for (const target of bundle.emissiveTargets) {
       if (hitFlashing) {
-        target.mat.emissive.set('#ffffff');
-        target.mat.emissiveIntensity = 1.2;
+        target.mat.emissive.set('#ffedd5');
+        target.mat.emissiveIntensity = 0.42;
       } else if (charging) {
         target.mat.emissive.set('#ff4500');
-        target.mat.emissiveIntensity = target.baseIntensity + snap.boss.attackCharge * 1.1;
+        target.mat.emissiveIntensity = target.isEmissivePart
+          ? target.baseIntensity + snap.boss.attackCharge * 1.15
+          : 0.35 * snap.boss.attackCharge;
       } else {
         target.mat.emissive.copy(target.baseEmissive);
         target.mat.emissiveIntensity = target.baseIntensity;

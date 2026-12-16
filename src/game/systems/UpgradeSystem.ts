@@ -53,14 +53,23 @@ export class UpgradeSystem {
     this.state.totalGrowthPoints += amount;
   }
 
+  getWeaponAwakeningTier(equipmentId: string): 0 | 1 | 2 | 3 {
+    const lv = this.state.equipmentLevels[equipmentId] ?? 0;
+    if (lv >= 15) return 3;
+    if (lv >= 10) return 2;
+    if (lv >= 5) return 1;
+    return 0;
+  }
+
   grantEquipment(equipmentId: string): {
     newLevel: number;
     isDuplicate: boolean;
     newlyActivatedSynergies: SynergyDef[];
+    awakeningTier: 0 | 1 | 2 | 3;
   } {
     const def = EQUIPMENT_MAP[equipmentId];
     if (!def) {
-      return { newLevel: 1, isDuplicate: false, newlyActivatedSynergies: [] };
+      return { newLevel: 1, isDuplicate: false, newlyActivatedSynergies: [], awakeningTier: 0 };
     }
 
     const prevLevel = this.state.equipmentLevels[equipmentId] ?? 0;
@@ -82,11 +91,23 @@ export class UpgradeSystem {
       this.state.soldierTypeId = equipmentId;
     }
 
+    let awakeningTier: 0 | 1 | 2 | 3 = 0;
+    if (
+      def.category === 'primary' ||
+      def.category === 'subweapon' ||
+      def.category === 'summon'
+    ) {
+      if (nextLevel === 5) awakeningTier = 1;
+      else if (nextLevel === 10) awakeningTier = 2;
+      else if (nextLevel === 15) awakeningTier = 3;
+    }
+
     const newlyActivatedSynergies = this.recomputeSynergies();
     return {
       newLevel: nextLevel,
       isDuplicate: prevLevel > 0,
       newlyActivatedSynergies,
+      awakeningTier,
     };
   }
 

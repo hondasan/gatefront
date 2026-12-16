@@ -349,6 +349,7 @@ export class TextureFactory {
         weapon: { bgTop: '#083344', bgBot: '#0e7490', border: '#22d3ee', accent: '#cffafe' },
         subweapon: { bgTop: '#064e3b', bgBot: '#15803d', border: '#4ade80', accent: '#dcfce7' },
         summon: { bgTop: '#431407', bgBot: '#c2410c', border: '#fb923c', accent: '#ffedd5' },
+        jackpot: { bgTop: '#451a03', bgBot: '#b45309', border: '#facc15', accent: '#fef08a' },
       };
       const palette = colors[visualType];
 
@@ -437,7 +438,7 @@ export class TextureFactory {
         }
       }
 
-      // 下段: 赤ゲートのみ「撃って反転!」＋太い8セグメントゲージ
+      // 下段: 赤ゲート・ジャックポットゲートのみ専用プログレスゲージを描画
       if (visualType === 'red') {
         ctx.font = '900 28px sans-serif';
         ctx.lineWidth = 6;
@@ -453,6 +454,23 @@ export class TextureFactory {
         const filledSegs = Math.round(invertProgress * segments);
         for (let i = 0; i < segments; i++) {
           ctx.fillStyle = i < filledSegs ? '#38bdf8' : 'rgba(6, 13, 26, 0.9)';
+          ctx.fillRect(startX + i * (segW + gap), 296, segW, 26);
+        }
+      } else if (visualType === 'jackpot') {
+        ctx.font = '900 26px sans-serif';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#040812';
+        ctx.strokeText('撃ってスロット昇格!', 256, 266);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText('撃ってスロット昇格!', 256, 266);
+
+        const segments = 4;
+        const segW = 94;
+        const gap = 14;
+        const startX = 44;
+        const filledSegs = Math.round(invertProgress * segments);
+        for (let i = 0; i < segments; i++) {
+          ctx.fillStyle = i < filledSegs ? '#fde047' : 'rgba(28, 12, 2, 0.9)';
           ctx.fillRect(startX + i * (segW + gap), 296, segW, 26);
         }
       }

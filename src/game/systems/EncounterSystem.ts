@@ -276,6 +276,24 @@ export class EncounterSystem {
         attackCooldown: tier <= 2 ? 1.9 : 1.4,
       });
     }
+
+    // 約28%の確率で赤い爆発ドラム缶を1〜2個ウェーブ内に混在させる
+    if (rng.next() < 0.28) {
+      const barrelCount = tier >= 2 && rng.next() < 0.45 ? 2 : 1;
+      for (let b = 0; b < barrelCount; b++) {
+        this.spawnEnemy({
+          kind: 'barrel',
+          x: Math.max(-4.1, Math.min(4.1, laneCenter + (b === 0 ? 0.55 : -1.45))),
+          z: -55.5 - b * 2.1,
+          vz: 9.0,
+          maxHp: Math.round((tier === 1 ? 24 : 34) * hpScale),
+          scoreValue: 180,
+          supportValue: 5,
+          contactDamage: 10,
+          scale: 1.05,
+        });
+      }
+    }
   }
 
   private spawnRandomEncounter(tier: number, rng: SeededRandom): void {
@@ -499,7 +517,7 @@ export class EncounterSystem {
 
       // ライン抜け判定
       if (enemy.z >= 4.2) {
-        if (enemy.kind !== 'barricade') {
+        if (enemy.kind !== 'barricade' && enemy.kind !== 'barrel') {
           outcome.leakedEnemies.push({
             side: enemy.x < 0 ? 'left' : 'right',
             isElite: enemy.isElite,

@@ -35,6 +35,9 @@ export interface ActiveBoss {
   parts: [ActiveBossPart, ActiveBossPart];
   brokenTimer: number; // シールド瓦解状態残り秒数
   hitFlash: number;
+  hitFlashCooldown: number;
+  dyingTimer: number;
+  deathExplosionStep: number;
   attackTimer: number;
   weakPoint: BossWeakPoint | null;
   weakPointCooldown: number;
@@ -46,6 +49,8 @@ export interface ActiveBoss {
 
 export interface BossUpdateOutcome {
   defeated: boolean;
+  deathStarted: boolean;
+  deathExplosions: Array<{ x: number; y: number; z: number }>;
   scoreReward: number;
   partBrokenEvents: string[];
   weakPointBroken: boolean;
@@ -88,6 +93,9 @@ export class BossSystem {
       ],
       brokenTimer: 0,
       hitFlash: 0,
+      hitFlashCooldown: 0,
+      dyingTimer: 0,
+      deathExplosionStep: 0,
       attackTimer: 2.6,
       weakPoint: null,
       weakPointCooldown: 4.5,
@@ -109,9 +117,14 @@ export class BossSystem {
     shieldsRemaining: number;
   } {
     const boss = this.activeBoss;
-    if (!boss) return { hit: false, partBroken: null, shieldsRemaining: 0 };
+    if (!boss || boss.dyingTimer > 0) {
+      return { hit: false, partBroken: null, shieldsRemaining: 0 };
+    }
 
-    boss.hitFlash = 1.0;
+    if (boss.hitFlashCooldown <= 0) {
+      boss.hitFlash = 1.0;
+      boss.hitFlashCooldown = 0.18;
+    }
 
     // 生きている部位（シールドコア）に横位置が近ければ部位へ優先ダメージ
     const aliveParts = boss.parts.filter((p) => !p.destroyed);
@@ -159,6 +172,8 @@ export class BossSystem {
     if (!boss) {
       return {
         defeated: false,
+        deathStarted: false,
+        deathExplosions: [],
         scoreReward: 0,
         partBrokenEvents: [],
         weakPointBroken: false,
@@ -168,14 +183,51 @@ export class BossSystem {
 
     const outcome: BossUpdateOutcome = {
       defeated: false,
+      deathStarted: false,
+      deathExplosions: [],
       scoreReward: 0,
       partBrokenEvents: [],
       weakPointBroken: false,
       guideText: '',
     };
 
-    if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt * 6);
+    if (boss.hitFlashCooldown > 0) boss.hitFlashCooldown = Math.max(0, boss.hitFlashCooldown - dt);
+    if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt * 20);
     if (boss.brokenTimer > 0) boss.brokenTimer = Math.max(0, boss.brokenTimer - dt);
+
+    // オーバーキル連続爆破フィニッシュ中（0.65秒・4連爆）
+    if (boss.dyingTimer > 0) {
+      boss.dyingTimer = Math.max(0, boss.dyingTimer - dt);
+      const elapsed = 0.65 - boss.dyingTimer;
+      const thresholds = [0.14, 0.30, 0.46, 0.60];
+      while (
+        boss.deathExplosionStep < thresholds.length &&
+        elapsed >= thresholds[boss.deathExplosionStep]
+      ) {
+        boss.deathExplosionStep += 1;
+        outcome.deathExplosions.push({
+          x: boss.x + (rng.next() - 0.5) * 4.4,
+          y: 1.0 + rng.next() * 1.8,
+          z: boss.z + (rng.next() - 0.5) * 2.4,
+        });
+      }
+      outcome.guideText = 'OVERKILL!! ボス撃破連爆中!';
+      if (boss.dyingTimer <= 0) {
+        const reward = Math.round(boss.def.scoreReward * (1 + (boss.tier - 1) * 0.2));
+        encounterSystem.spawnChest(Math.max(-3, Math.min(3, boss.x)), -16);
+        this.activeBoss = null;
+        return {
+          defeated: true,
+          deathStarted: false,
+          deathExplosions: outcome.deathExplosions,
+          scoreReward: reward,
+          partBrokenEvents: outcome.partBrokenEvents,
+          weakPointBroken: false,
+          guideText: 'ボス撃破! ゴールド宝箱を回収せよ!',
+        };
+      }
+      return outcome;
+    }
 
     // ボス登場〜ホバー移動
     if (boss.z < -20) {
@@ -203,7 +255,10 @@ export class BossSystem {
         boss.weakPoint.holdSec += dt;
         if (boss.weakPoint.holdSec >= 0.5) {
           boss.hp -= Math.max(240, boss.maxHp * 0.12);
-          boss.hitFlash = 1.0;
+          if (boss.hitFlashCooldown <= 0) {
+            boss.hitFlash = 1.0;
+            boss.hitFlashCooldown = 0.18;
+          }
           boss.weakPoint = null;
           outcome.weakPointBroken = true;
         }
@@ -308,18 +363,20 @@ export class BossSystem {
       }
     }
 
-    // 撃破判定
+    // 撃破判定（即消滅せず0.65秒のオーバーキル連続爆破フェーズへ突入）
     if (boss.hp <= 0) {
-      const reward = Math.round(boss.def.scoreReward * (1 + (boss.tier - 1) * 0.2));
-      encounterSystem.spawnChest(Math.max(-3, Math.min(3, boss.x)), -16);
-      this.activeBoss = null;
-      return {
-        defeated: true,
-        scoreReward: reward,
-        partBrokenEvents: outcome.partBrokenEvents,
-        weakPointBroken: outcome.weakPointBroken,
-        guideText: 'ボス撃破! ゴールド宝箱を回収せよ!',
-      };
+      boss.hp = 0;
+      boss.dyingTimer = 0.65;
+      boss.deathExplosionStep = 0;
+      boss.weakPoint = null;
+      outcome.deathStarted = true;
+      outcome.deathExplosions.push({
+        x: boss.x,
+        y: 1.8,
+        z: boss.z + 0.8,
+      });
+      outcome.guideText = 'OVERKILL!! ボス撃破連爆中!';
+      return outcome;
     }
 
     return outcome;
@@ -354,6 +411,10 @@ export class BossSystem {
       brokenState: b.brokenTimer > 0,
       hitFlash: b.hitFlash,
       attackCharge,
+      dyingProgress:
+        b.dyingTimer > 0
+          ? Math.max(0, Math.min(1, (0.65 - b.dyingTimer) / 0.65))
+          : undefined,
       weakPoint: b.weakPoint
         ? {
             x: b.weakPoint.x,

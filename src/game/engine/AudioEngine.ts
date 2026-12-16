@@ -10,6 +10,7 @@ export class AudioEngine {
   private muted = false;
   private bgmEnabled = true;
   private paused = false;
+  private feverMode = false;
   private currentBgmScene: BgmScene = 'none';
   private bgmTimer: number | null = null;
   private bgmStep = 0;
@@ -18,6 +19,8 @@ export class AudioEngine {
   private lastHitSoundAt = 0;
   private lastKillSoundAt = 0;
   private lastGateStepAt = 0;
+  private lastOrbSoundAt = 0;
+  private lastExplosionAt = 0;
 
   unlock(): void {
     if (typeof window === 'undefined') return;
@@ -63,6 +66,20 @@ export class AudioEngine {
     this.applyVolumes();
   }
 
+  setFeverMode(active: boolean): void {
+    if (this.feverMode === active) return;
+    this.feverMode = active;
+    if (this.currentBgmScene === 'battle' && typeof window !== 'undefined') {
+      if (this.bgmTimer !== null) {
+        window.clearInterval(this.bgmTimer);
+      }
+      const intervalMs = this.feverMode ? 86 : 115;
+      this.bgmTimer = window.setInterval(() => {
+        this.tickBgm();
+      }, intervalMs);
+    }
+  }
+
   setBgmScene(scene: BgmScene): void {
     if (this.currentBgmScene === scene) return;
     this.currentBgmScene = scene;
@@ -73,7 +90,14 @@ export class AudioEngine {
     }
     if (scene === 'none' || typeof window === 'undefined') return;
 
-    const intervalMs = scene === 'boss' ? 105 : scene === 'battle' ? 115 : 170;
+    const intervalMs =
+      scene === 'boss'
+        ? 105
+        : scene === 'battle'
+          ? this.feverMode
+            ? 86
+            : 115
+          : 170;
     this.bgmTimer = window.setInterval(() => {
       this.tickBgm();
     }, intervalMs);
@@ -126,6 +150,9 @@ export class AudioEngine {
       const leadFreq = lead[step % lead.length];
       if (leadFreq > 0) {
         this.playNote(this.bgmGain, leadFreq, 'square', 0.09, 0.07, now);
+        if (this.feverMode) {
+          this.playNote(this.bgmGain, leadFreq * 2, 'triangle', 0.08, 0.06, now);
+        }
       }
       return;
     }
@@ -329,5 +356,48 @@ export class AudioEngine {
   playClick(): void {
     if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
     this.playNote(this.seGain, 680, 'triangle', 0.05, 0.16, this.ctx.currentTime);
+  }
+
+  playOrbPickup(streak: number = 0): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastOrbSoundAt < 45) return;
+    this.lastOrbSoundAt = nowMs;
+
+    const freq = 780 * Math.pow(1.06, Math.min(10, Math.max(0, streak)));
+    const now = this.ctx.currentTime;
+    this.playNote(this.seGain, freq, 'sine', 0.065, 0.12, now);
+    this.playNote(this.seGain, freq * 1.5, 'triangle', 0.055, 0.08, now + 0.018);
+  }
+
+  playExplosion(chainCount: number = 1): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastExplosionAt < 50) return;
+    this.lastExplosionAt = nowMs;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140 + Math.min(80, chainCount * 22), now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(gain);
+    gain.connect(this.seGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+
+    this.playNote(this.seGain, 68, 'square', 0.18, 0.22, now);
+  }
+
+  playJackpot(): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((f, idx) => {
+      this.playNote(this.seGain!, f, 'triangle', 0.14, 0.24, now + idx * 0.045);
+    });
   }
 }

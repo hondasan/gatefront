@@ -23,11 +23,23 @@ describe('BossSystem & UpgradeSystem', () => {
     expect(partRes.shieldsRemaining).toBe(1);
     expect(boss.brokenTimer).toBeGreaterThan(0);
 
-    // 右コアも破壊して本体を撃破
+    // 右コアも破壊して本体を撃破 → 0.65秒オーバーキル連爆開始
     bossSys.applyDamage(boss.x + 2.55, boss.parts[1].maxHp + 50, false);
     bossSys.applyDamage(boss.x, boss.maxHp * 2, false);
-    const out = bossSys.update(0.1, 0, dodge, encounters, rng);
-    expect(out.defeated).toBe(true);
+    const startOut = bossSys.update(0.05, 0, dodge, encounters, rng);
+    expect(startOut.deathStarted).toBe(true);
+    expect(startOut.defeated).toBe(false);
+    expect(startOut.deathExplosions.length).toBeGreaterThanOrEqual(1);
+
+    let totalExplosions = startOut.deathExplosions.length;
+    let finalOut = startOut;
+    for (let i = 0; i < 10; i++) {
+      finalOut = bossSys.update(0.08, 0, dodge, encounters, rng);
+      totalExplosions += finalOut.deathExplosions.length;
+      if (finalOut.defeated) break;
+    }
+    expect(totalExplosions).toBeGreaterThanOrEqual(4);
+    expect(finalOut.defeated).toBe(true);
     expect(encounters.nodes.some((n) => n.kind === 'chest')).toBe(true);
   });
 
@@ -84,5 +96,41 @@ describe('BossSystem & UpgradeSystem', () => {
     const cards = upgrades.drawChestChoices(rng, 6_500_000);
     expect(cards).toHaveLength(3);
     expect(cards.some((c) => c.category === 'evolution' || c.category === 'ace')).toBe(true);
+  });
+
+  it('ボス被弾フラッシュのクールダウン(0.18s)と武器Lv5/10/15覚醒が機能する', () => {
+    const bossSys = new BossSystem();
+    const dodge = new DodgeSystem();
+    const encounters = new EncounterSystem();
+    const rng = new SeededRandom(11);
+    const boss = bossSys.spawnBoss(0, 1);
+
+    bossSys.applyDamage(boss.x, 10, false);
+    expect(boss.hitFlash).toBe(1.0);
+    // 0.06秒後にはフラッシュが消え、クールダウン中の再被弾では光らない
+    bossSys.update(0.06, 0, dodge, encounters, rng);
+    expect(boss.hitFlash).toBe(0);
+    bossSys.applyDamage(boss.x, 10, false);
+    expect(boss.hitFlash).toBe(0);
+    // 0.15秒経過後（合計0.21s > 0.18s）は再発光可能
+    bossSys.update(0.15, 0, dodge, encounters, rng);
+    bossSys.applyDamage(boss.x, 10, false);
+    expect(boss.hitFlash).toBe(1.0);
+
+    // 武器Lv5/10/15覚醒
+    const upgrades = new UpgradeSystem();
+    let awakeAt5 = 0;
+    let awakeAt10 = 0;
+    let awakeAt15 = 0;
+    for (let lv = 2; lv <= 15; lv++) {
+      const r = upgrades.grantEquipment('primary_blue_falcon');
+      if (lv === 5) awakeAt5 = r.awakeningTier;
+      if (lv === 10) awakeAt10 = r.awakeningTier;
+      if (lv === 15) awakeAt15 = r.awakeningTier;
+    }
+    expect(awakeAt5).toBe(1);
+    expect(awakeAt10).toBe(2);
+    expect(awakeAt15).toBe(3);
+    expect(upgrades.getWeaponAwakeningTier('primary_blue_falcon')).toBe(3);
   });
 });

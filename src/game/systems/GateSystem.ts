@@ -47,11 +47,13 @@ export interface ActiveGate {
   maxInvertedValue: number;
   secondaryKind?: 'soldiers' | 'fire_rate' | 'damage' | 'bullets';
   secondaryValue?: number;
+  jackpotStep?: number;
 }
 
 export interface GatePassOutcome {
   positive: boolean;
   inverted: boolean;
+  isJackpot?: boolean;
   label: string;
   soldiersDelta: number;
   soldiersMultiplier: number;
@@ -84,6 +86,14 @@ export interface GateHitResult {
   newValue: number;
   stepLabel: string | null;
 }
+
+const JACKPOT_STEPS = [
+  { label: '+1', mul: 1, add: 1 },
+  { label: '+2', mul: 1, add: 2 },
+  { label: '+4', mul: 1, add: 4 },
+  { label: '×2', mul: 2, add: 0 },
+  { label: '×3', mul: 3, add: 0 },
+] as const;
 
 const PHASE_DISTANCES = [38, 44, 36, 42] as const;
 
@@ -243,9 +253,35 @@ export class GateSystem {
       maxInvertedValue,
       secondaryKind: params.secondaryKind,
       secondaryValue: params.secondaryValue,
+      jackpotStep: params.visualType === 'jackpot' ? 0 : undefined,
     };
     this.gates.push(gate);
     return gate;
+  }
+
+  createJackpotGate(x: number, z: number, tier: number): ActiveGate {
+    return {
+      id: this.nextGateId++,
+      x,
+      z,
+      width: 3.9,
+      visualType: 'jackpot',
+      effectKind: 'soldiers',
+      value: 1,
+      isNegative: false,
+      invertProgress: 0,
+      invertHp: 100,
+      inverted: false,
+      passed: false,
+      hitFlash: 0,
+      countUpMode: true,
+      initialAbsValue: 1,
+      stepValue: 1,
+      stepDamageAccum: 0,
+      stepDamageCost: 26 + (tier - 1) * 8,
+      maxInvertedValue: JACKPOT_STEPS.length - 1,
+      jackpotStep: 0,
+    };
   }
 
   private createRedCountUpGate(
@@ -529,15 +565,18 @@ export class GateSystem {
     const roll = rng.next();
     let visualType: GateVisualType;
 
-    if (roll < 0.34) {
+    if (roll < 0.10 && avoidType !== 'jackpot') {
+      return this.createJackpotGate(x, z, tier);
+    }
+    if (roll < 0.40) {
       visualType = 'red';
-    } else if (roll < 0.56) {
+    } else if (roll < 0.60) {
       visualType = 'blue';
-    } else if (roll < 0.78) {
+    } else if (roll < 0.80) {
       visualType = 'green';
-    } else if (roll < 0.88) {
+    } else if (roll < 0.89) {
       visualType = 'weapon';
-    } else if (roll < 0.94) {
+    } else if (roll < 0.95) {
       visualType = 'subweapon';
     } else {
       visualType = 'summon';
@@ -606,6 +645,39 @@ export class GateSystem {
       stepLabel: null,
     };
     if (gate.passed) return empty;
+
+    if (gate.visualType === 'jackpot') {
+      const prevStep = gate.jackpotStep ?? 0;
+      const maxStep = JACKPOT_STEPS.length - 1;
+      if (prevStep >= maxStep) return empty;
+
+      gate.hitFlash = 1.0;
+      gate.stepDamageAccum += damage * invertSpeedMul;
+      const cost = Math.max(12, gate.stepDamageCost);
+      let curStep = prevStep;
+      let stepped = false;
+      while (gate.stepDamageAccum >= cost && curStep < maxStep) {
+        gate.stepDamageAccum -= cost;
+        curStep += 1;
+        stepped = true;
+      }
+      gate.jackpotStep = curStep;
+      gate.invertProgress = curStep / maxStep;
+      const info = JACKPOT_STEPS[curStep];
+      gate.value = info.mul > 1 ? info.mul : info.add;
+
+      return {
+        inverted: false,
+        stepped,
+        prevValue: prevStep,
+        newValue: curStep,
+        stepLabel: stepped
+          ? curStep === maxStep
+            ? 'JACKPOT ×3!!'
+            : `SLOT ${info.label}!`
+          : null,
+      };
+    }
 
     if (gate.countUpMode) {
       if (gate.value >= gate.maxInvertedValue && !gate.isNegative) return empty;
@@ -726,6 +798,7 @@ export class GateSystem {
     const outcome: GatePassOutcome = {
       positive,
       inverted: gate.inverted,
+      isJackpot: gate.visualType === 'jackpot',
       label: gate.equipmentId
         ? labels.main
         : gate.effectKind === 'tradeoff'
@@ -748,6 +821,17 @@ export class GateSystem {
       growthPointEarned: positive ? 1 : 0,
       armorRecoveredFromSolo: false,
     };
+
+    if (gate.visualType === 'jackpot') {
+      const stepIdx = Math.max(0, Math.min(JACKPOT_STEPS.length - 1, gate.jackpotStep ?? 0));
+      const info = JACKPOT_STEPS[stepIdx];
+      if (info.mul > 1) {
+        outcome.soldiersMultiplier = info.mul;
+      } else {
+        outcome.soldiersDelta = info.add;
+      }
+      return outcome;
+    }
 
     switch (gate.effectKind) {
       case 'soldiers':
@@ -823,6 +907,15 @@ export class GateSystem {
   }
 
   formatGateLabel(gate: ActiveGate): { top: string; main: string; sub: string } {
+    if (gate.visualType === 'jackpot') {
+      const stepIdx = Math.max(0, Math.min(JACKPOT_STEPS.length - 1, gate.jackpotStep ?? 0));
+      const info = JACKPOT_STEPS[stepIdx];
+      return {
+        top: 'JACKPOT',
+        main: info.label,
+        sub: stepIdx < JACKPOT_STEPS.length - 1 ? '撃って昇格!' : 'MAX!',
+      };
+    }
     if (gate.equipmentId && EQUIPMENT_MAP[gate.equipmentId]) {
       const eq = EQUIPMENT_MAP[gate.equipmentId];
       const top =
@@ -966,6 +1059,22 @@ export class GateSystem {
     if (!best) return null;
 
     const positive = !best.isNegative;
+    if (best.visualType === 'jackpot') {
+      const stepIdx = Math.max(0, Math.min(JACKPOT_STEPS.length - 1, best.jackpotStep ?? 0));
+      const info = JACKPOT_STEPS[stepIdx];
+      const next =
+        info.mul > 1
+          ? state.soldiersCount === 0
+            ? info.mul
+            : state.soldiersCount * info.mul
+          : state.soldiersCount + info.add;
+      return {
+        label: 'JACKPOT兵士',
+        before: `${state.soldiersCount} 人`,
+        after: `${next} 人`,
+        positive: true,
+      };
+    }
     if (best.equipmentId && EQUIPMENT_MAP[best.equipmentId]) {
       const eq = EQUIPMENT_MAP[best.equipmentId];
       return {
@@ -978,7 +1087,7 @@ export class GateSystem {
 
     switch (best.effectKind) {
       case 'soldiers': {
-        const next = Math.max(0, Math.min(24, state.soldiersCount + best.value));
+        const next = Math.max(0, state.soldiersCount + best.value);
         return {
           label: '兵士',
           before: `${state.soldiersCount}`,
@@ -990,7 +1099,7 @@ export class GateSystem {
         const next =
           state.soldiersCount === 0
             ? 2
-            : Math.min(24, state.soldiersCount * Math.max(2, best.value));
+            : state.soldiersCount * Math.max(2, best.value);
         return {
           label: '兵士倍増',
           before: `${state.soldiersCount} 人`,

@@ -327,7 +327,8 @@ export type GateVisualType =
   | 'red'
   | 'weapon'
   | 'subweapon'
-  | 'summon';
+  | 'summon'
+  | 'jackpot';
 
 export interface GateSnapshotItem {
   id: number;
@@ -351,6 +352,7 @@ export type EnemyVisualKind =
   | 'drone'
   | 'mech'
   | 'barricade'
+  | 'barrel'
   | 'miniboss'
   | 'shadow';
 
@@ -422,12 +424,20 @@ export interface BossSnapshot {
   brokenState: boolean;
   hitFlash: number;
   attackCharge: number; // 0..1
+  dyingProgress?: number;
   weakPoint: {
     x: number;
     z: number;
     progress: number;
   } | null;
   parts: BossPartSnapshot[];
+}
+
+export interface OrbSnapshotItem {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
 }
 
 export interface ParticleBurstEvent {
@@ -491,13 +501,16 @@ export interface FrameSnapshot {
     escapeDir: -1 | 0 | 1;
   };
   overdriveActive: boolean;
+  feverActive: boolean;
   primaryWeaponId: string;
   soldiers: Array<{
     x: number;
     z: number;
     rank: number;
     typeId: string;
+    tier: 'normal' | 'elite' | 'mech';
   }>;
+  orbs: OrbSnapshotItem[];
   subweapons: Array<{
     id: string;
     x: number;
@@ -560,6 +573,9 @@ export interface HudState {
   supportCooldownMax: number;
   overdriveActive: boolean;
   overdriveRemaining: number;
+  feverGauge: number;
+  feverActive: boolean;
+  feverRemaining: number;
   dodgeStreak: number;
   primaryWeaponName: string;
   primaryWeaponId: string;
