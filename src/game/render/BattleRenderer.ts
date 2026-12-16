@@ -1,0 +1,1738 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { STAGES } from '../data/stages';
+import type {
+  BossId,
+  EnemyVisualKind,
+  FrameSnapshot,
+  QualityPreset,
+} from '../data/types';
+import {
+  buildBossModel,
+  buildCaptainModel,
+  buildEnemyUnitModel,
+  buildEquipmentModel,
+  buildHoverCarrierModel,
+  buildSquadSoldierModel,
+  createSharedUnitAssets,
+  type EnemyModelInstance,
+  type SharedUnitAssets,
+} from '../models/ProceduralModels';
+import { TextureFactory } from './TextureFactory';
+
+interface ParticleItem {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  color: THREE.Color;
+  size: number;
+}
+
+interface ShockwaveItem {
+  active: boolean;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  maxRadius: number;
+}
+
+interface HitCrossItem {
+  active: boolean;
+  group: THREE.Group;
+  mat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+}
+
+interface GateMeshBundle {
+  group: THREE.Group;
+  frameMat: THREE.MeshStandardMaterial;
+  panelMat: THREE.MeshBasicMaterial;
+  glowMat: THREE.MeshBasicMaterial;
+  lastKey: string;
+}
+
+interface HazardMeshBundle {
+  group: THREE.Group;
+  fillMesh: THREE.Mesh;
+  fillMat: THREE.MeshBasicMaterial;
+  borderMat: THREE.MeshBasicMaterial;
+}
+
+interface SoldierPoolItem {
+  root: THREE.Group;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
+  bodyMesh: THREE.Mesh;
+  headMesh: THREE.Mesh;
+  baseBodyMat: THREE.Material;
+  baseHeadMat: THREE.Material;
+}
+
+interface BossEmissiveTarget {
+  mat: THREE.MeshStandardMaterial;
+  baseColor: THREE.Color;
+  baseEmissive: THREE.Color;
+  baseIntensity: number;
+}
+
+interface BossVisualBundle {
+  root: THREE.Group;
+  leftPart: THREE.Object3D;
+  rightPart: THREE.Object3D;
+  core: THREE.Object3D;
+  weaponRig: THREE.Object3D | null;
+  emissiveTargets: BossEmissiveTarget[];
+  isGlb: boolean;
+  lastLeftVisible: boolean;
+  lastRightVisible: boolean;
+}
+
+export class BattleRenderer {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.5, 220);
+  private textures = new TextureFactory();
+
+  private quality: QualityPreset = 'medium';
+  private width = 1280;
+  private height = 720;
+  private readonly baseUrl: string;
+  private gltfLoader = new GLTFLoader();
+
+  private ambientLight = new THREE.HemisphereLight('#e2ecf8', '#334155', 1.45);
+  private sunLight = new THREE.DirectionalLight('#fff9f0', 1.8);
+
+  // 環境ループ用
+  private roadMesh!: THREE.Mesh;
+  private roadMat!: THREE.MeshStandardMaterial;
+  private waterMesh!: THREE.Mesh;
+  private waterMat!: THREE.MeshStandardMaterial;
+  private bridgeSegments: THREE.Group[] = [];
+  private buildingSegments: THREE.Group[] = [];
+  private buildingMat!: THREE.MeshStandardMaterial;
+  private pylonMat!: THREE.MeshStandardMaterial;
+  private cableMat!: THREE.MeshBasicMaterial;
+  private craneMat!: THREE.MeshStandardMaterial;
+  private currentStageApplied = -1;
+
+  // 自機・タイトル演出
+  private captainGroup!: THREE.Group;
+  private captainScarf!: THREE.Object3D;
+  private captainWeaponAnchor!: THREE.Object3D;
+  private captainWeaponRecoilGroup!: THREE.Object3D;
+  private captainHeavyArmor!: THREE.Object3D;
+  private captainMuzzleFlash!: THREE.Object3D;
+  private captainLeftLeg!: THREE.Object3D;
+  private captainRightLeg!: THREE.Object3D;
+  private captainLeftArm!: THREE.Object3D;
+  private captainRightArm!: THREE.Object3D;
+  private captainEvo1!: THREE.Object3D;
+  private captainEvo2!: THREE.Object3D;
+  private captainEvo3!: THREE.Object3D;
+  private captainIsGlb = false;
+  private currentPrimaryId = 'primary_blue_falcon';
+  private markerSprite!: THREE.Sprite;
+  private markerMat!: THREE.SpriteMaterial;
+  private hitboxMesh!: THREE.Mesh;
+  private hitboxMat!: THREE.MeshBasicMaterial;
+  private lastMarkerDanger = false;
+  private escapeArrowGroup!: THREE.Group;
+  private overdriveRing!: THREE.Mesh;
+
+  private titleMechGroup!: THREE.Group;
+  private titleDrones: THREE.Group[] = [];
+  private hoverCarriers: THREE.Group[] = [];
+  private bomberGroup!: THREE.Group;
+
+  // 共有アセット・弾幕・ユニットプール
+  private sharedUnitAssets!: SharedUnitAssets;
+  private bulletCoreInstanced!: THREE.InstancedMesh;
+  private bulletGlowInstanced!: THREE.InstancedMesh;
+  private enemyPool = new Map<number, EnemyModelInstance>();
+  private enemyFreePool = new Map<EnemyVisualKind, EnemyModelInstance[]>();
+  private soldierPool: SoldierPoolItem[] = [];
+  private enemyProjMeshes: THREE.Mesh[] = [];
+  private particleInstanced!: THREE.InstancedMesh;
+  private particles: ParticleItem[] = [];
+  private shockwaves: ShockwaveItem[] = [];
+  private hitCrosses: HitCrossItem[] = [];
+  private readonly maxParticles = 180;
+  private dummy = new THREE.Object3D();
+  private tmpColor = new THREE.Color();
+
+  // 動的マップ
+  private gateMeshes = new Map<number, GateMeshBundle>();
+  private gatePillarGeo = new THREE.BoxGeometry(0.24, 2.95, 0.28);
+  private gateBeamGeo = new THREE.BoxGeometry(4.08, 0.24, 0.28);
+  private gatePanelGeo = new THREE.PlaneGeometry(3.75, 2.55);
+  private gateFloorGlowGeo = new THREE.PlaneGeometry(3.8, 4.4);
+  private hazardMeshes = new Map<number, HazardMeshBundle>();
+  private encounterMeshes = new Map<number, THREE.Group>();
+  private subweaponMeshes = new Map<string, THREE.Group>();
+  private summonMeshes = new Map<string, THREE.Group>();
+
+  private readonly camTitlePos = new THREE.Vector3(2.8, 2.1, 6.2);
+  private readonly camTitleLook = new THREE.Vector3(0.8, 1.4, -4.5);
+  private readonly camBattlePos = new THREE.Vector3();
+  private readonly camBattleLook = new THREE.Vector3();
+  private readonly camCurrentLook = new THREE.Vector3();
+
+  private bossBundles = new Map<BossId, BossVisualBundle>();
+  private bossGlbTemplates = new Map<BossId, THREE.Group>();
+  private bossGlbLoading = new Set<BossId>();
+  private bossWeakPointGroup!: THREE.Group;
+  private bossWeakPointInner!: THREE.Mesh;
+  private lastFrameTime = 0;
+
+  constructor(
+    canvas: OffscreenCanvas | HTMLCanvasElement,
+    width: number,
+    height: number,
+    quality: QualityPreset = 'medium',
+    baseUrl: string = './'
+  ) {
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    this.quality = quality;
+    this.baseUrl = baseUrl;
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: canvas as HTMLCanvasElement,
+      antialias: quality !== 'low',
+      powerPreference: 'high-performance',
+    });
+    this.renderer.shadowMap.enabled = quality !== 'low';
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.applyQualityAndResize(this.width, this.height, quality);
+
+    this.setupScene();
+  }
+
+  applyQualityAndResize(width: number, height: number, quality: QualityPreset): void {
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    this.quality = quality;
+
+    const dpr =
+      quality === 'high' ? 1.75 : quality === 'medium' ? 1.25 : 0.85;
+    this.renderer.setPixelRatio(dpr);
+    // Worker内 OffscreenCanvas は style を持たないため第3引数 false 必須
+    this.renderer.setSize(this.width, this.height, false);
+    this.renderer.shadowMap.enabled = quality !== 'low';
+
+    this.camera.aspect = this.width / this.height;
+    // モバイル縦長でも両レーンが収まるようにFOVを自動調整
+    this.camera.fov = this.camera.aspect < 1.0 ? 62 : 50;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private initInstancedMesh(im: THREE.InstancedMesh): void {
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.frustumCulled = false;
+    this.dummy.position.set(0, 0, 0);
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.setScalar(1);
+    this.dummy.updateMatrix();
+    im.setMatrixAt(0, this.dummy.matrix);
+    im.setColorAt(0, new THREE.Color('#ffffff'));
+    im.count = 0;
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    this.scene.add(im);
+  }
+
+  private setupScene(): void {
+    const initialStage = STAGES[0];
+    this.scene.background = new THREE.Color(initialStage.palette.skyBottom);
+    this.scene.fog = new THREE.Fog(initialStage.palette.fogColor, 34, 122);
+
+    this.scene.add(this.ambientLight);
+    this.sunLight.position.set(-14, 24, 14);
+    this.sunLight.castShadow = true;
+    const shadowRes = this.quality === 'low' ? 512 : this.quality === 'high' ? 1536 : 1024;
+    this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 80;
+    this.sunLight.shadow.camera.left = -12;
+    this.sunLight.shadow.camera.right = 12;
+    this.sunLight.shadow.camera.top = 14;
+    this.sunLight.shadow.camera.bottom = -36;
+    this.scene.add(this.sunLight);
+
+    // 海面
+    const waterTex = this.textures.getWaterTexture(initialStage.palette.waterColor);
+    this.waterMat = new THREE.MeshStandardMaterial({
+      map: waterTex,
+      roughness: 0.35,
+      metalness: 0.25,
+    });
+    this.waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(240, 260), this.waterMat);
+    this.waterMesh.rotation.x = -Math.PI / 2;
+    this.waterMesh.position.set(0, -12, -55);
+    this.scene.add(this.waterMesh);
+
+    // 高架道路本体（微光沢アスファルト）
+    const roadTex = this.textures.getRoadTexture(
+      initialStage.palette.roadColor,
+      initialStage.palette.roadLineColor
+    );
+    this.roadMat = new THREE.MeshStandardMaterial({
+      map: roadTex,
+      roughness: 0.52,
+      metalness: 0.22,
+    });
+    this.roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(11.6, 190), this.roadMat);
+    this.roadMesh.rotation.x = -Math.PI / 2;
+    this.roadMesh.position.set(0, 0, -68);
+    this.roadMesh.receiveShadow = true;
+    this.scene.add(this.roadMesh);
+
+    // 警戒縞ガードレール縁石＋クリーム色ガードブロック（左右常設）
+    const stripeTex = this.textures.getHazardStripeTexture();
+    const stripeMat = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.5 });
+    const railMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.5, roughness: 0.4 });
+    const blockMat = new THREE.MeshStandardMaterial({ color: '#e2dcd0', roughness: 0.55 });
+    for (const side of [-1, 1]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.36, 190), stripeMat);
+      curb.position.set(side * 5.95, 0.18, -68);
+      curb.receiveShadow = true;
+      this.scene.add(curb);
+
+      const outerWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.9, 190), railMat);
+      outerWall.position.set(side * 6.32, 0.45, -68);
+      this.scene.add(outerWall);
+
+      for (let bz = 14; bz > -140; bz -= 6) {
+        const block = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.48, 1.8), blockMat);
+        block.position.set(side * 6.32, 0.72, bz);
+        this.scene.add(block);
+      }
+    }
+
+    // 斜張橋パイロン（やや内傾）＋扇状吊りケーブル6本＋街灯（5セット循環）
+    this.pylonMat = new THREE.MeshStandardMaterial({
+      color: initialStage.palette.pylonColor,
+      roughness: 0.42,
+      metalness: 0.2,
+    });
+    this.cableMat = new THREE.MeshBasicMaterial({ color: initialStage.palette.cableColor });
+    const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.7 });
+    const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe' });
+
+    for (let i = 0; i < 5; i++) {
+      const seg = new THREE.Group();
+      seg.position.z = 10 - i * 32;
+
+      for (const side of [-1, 1]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.95, 16.5, 1.4), this.pylonMat);
+        pylon.position.set(side * 6.5, 7.6, 0);
+        pylon.rotation.z = side * 0.11;
+        pylon.castShadow = true;
+        seg.add(pylon);
+
+        // 扇状斜め吊りケーブル6本
+        for (const zOff of [-13, -9, -5, 5, 9, 13]) {
+          const cableGeo = new THREE.CylinderGeometry(0.032, 0.032, 17.5, 4);
+          const cable = new THREE.Mesh(cableGeo, this.cableMat);
+          cable.position.set(side * 6.2, 7.2, zOff * 0.45);
+          cable.rotation.x = zOff > 0 ? -0.62 : 0.62;
+          seg.add(cable);
+        }
+
+        // 街灯
+        for (const lz of [-15, 0]) {
+          const pole = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.4, 0.14), lampPoleMat);
+          pole.position.set(side * 6.1, 2.2, lz);
+          seg.add(pole);
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 0.12), lampPoleMat);
+          arm.position.set(side * 5.65, 4.35, lz);
+          seg.add(arm);
+          const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 0.16), lampGlowMat);
+          bulb.position.set(side * 5.35, 4.28, lz);
+          seg.add(bulb);
+        }
+      }
+
+      this.bridgeSegments.push(seg);
+      this.scene.add(seg);
+    }
+
+    // 遠景ビル群＋港湾ガントリークレーン（5セット循環）
+    const bldgTex = this.textures.getBuildingWindowTexture(
+      initialStage.palette.buildingColor,
+      initialStage.palette.buildingEmissive
+    );
+    this.buildingMat = new THREE.MeshStandardMaterial({
+      map: bldgTex,
+      roughness: 0.65,
+      metalness: 0.25,
+    });
+    this.craneMat = new THREE.MeshStandardMaterial({
+      color: initialStage.palette.craneColor,
+      roughness: 0.55,
+    });
+
+    for (let i = 0; i < 6; i++) {
+      const bGroup = new THREE.Group();
+      bGroup.position.z = 12 - i * 28;
+
+      for (const side of [-1, 1]) {
+        const h1 = 22 + ((i * 7 + (side > 0 ? 5 : 2)) % 18);
+        const isCyl = (i + (side > 0 ? 1 : 0)) % 2 === 0;
+        const b1 = new THREE.Mesh(
+          isCyl
+            ? new THREE.CylinderGeometry(4.2, 4.6, h1, 12)
+            : new THREE.BoxGeometry(8.5, h1, 8.5),
+          this.buildingMat
+        );
+        b1.position.set(side * (20 + (i % 2) * 5), h1 * 0.5 - 12, 0);
+        bGroup.add(b1);
+
+        const h2 = 16 + ((i * 11) % 14);
+        const b2 = new THREE.Mesh(new THREE.BoxGeometry(7.5, h2, 7.5), this.buildingMat);
+        b2.position.set(side * 31, h2 * 0.5 - 12, -12);
+        bGroup.add(b2);
+
+        // 港湾クレーン風構造（一部セグメント）
+        if (i % 2 === 0 && side > 0) {
+          const legL = new THREE.Mesh(new THREE.BoxGeometry(0.7, 22, 0.7), this.craneMat);
+          legL.position.set(14.5, -1, -6);
+          legL.rotation.z = 0.08;
+          bGroup.add(legL);
+          const legR = new THREE.Mesh(new THREE.BoxGeometry(0.7, 22, 0.7), this.craneMat);
+          legR.position.set(17.5, -1, -6);
+          legR.rotation.z = -0.08;
+          bGroup.add(legR);
+          const boom = new THREE.Mesh(new THREE.BoxGeometry(11, 1.1, 1.4), this.craneMat);
+          boom.position.set(13.5, 9.5, -6);
+          bGroup.add(boom);
+
+          // 吊りコンテナ（赤）
+          const containerMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.5 });
+          const container = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.6, 5.2), containerMat);
+          container.position.set(10.5, 5.2, -6);
+          bGroup.add(container);
+        }
+      }
+
+      this.buildingSegments.push(bGroup);
+      this.scene.add(bGroup);
+    }
+
+    // 上空遠景の大型ホバー輸送艇
+    for (let i = 0; i < 2; i++) {
+      const carrier = buildHoverCarrierModel();
+      carrier.position.set(i === 0 ? -18 : 20, 18 + i * 3, -45 - i * 28);
+      carrier.scale.setScalar(1.3);
+      this.hoverCarriers.push(carrier);
+      this.scene.add(carrier);
+    }
+
+    // 自機（SD隊長）
+    const cap = buildCaptainModel();
+    this.captainGroup = cap.root;
+    this.captainScarf = cap.scarf;
+    this.captainWeaponAnchor = cap.weaponAnchor;
+    this.captainWeaponRecoilGroup = cap.weaponRecoilGroup;
+    this.captainHeavyArmor = cap.heavyArmorGroup;
+    this.captainMuzzleFlash = cap.muzzleFlash;
+    this.captainLeftLeg = cap.leftLeg;
+    this.captainRightLeg = cap.rightLeg;
+    this.captainLeftArm = cap.leftArm;
+    this.captainRightArm = cap.rightArm;
+    this.captainEvo1 = cap.evoTier1;
+    this.captainEvo2 = cap.evoTier2;
+    this.captainEvo3 = cap.evoTier3;
+    this.scene.add(this.captainGroup);
+
+    // 頭上「YOU」マーカー
+    this.markerMat = new THREE.SpriteMaterial({
+      map: this.textures.getPlayerMarkerTexture(false),
+      depthTest: false,
+    });
+    this.markerSprite = new THREE.Sprite(this.markerMat);
+    this.markerSprite.position.set(0, 2.2, 0);
+    this.markerSprite.scale.set(1.05, 0.72, 1);
+    this.scene.add(this.markerSprite);
+
+    // 足元金色当たり判定円
+    this.hitboxMat = new THREE.MeshBasicMaterial({
+      map: this.textures.getHitboxRingTexture(false),
+      transparent: true,
+      depthWrite: false,
+    });
+    this.hitboxMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 1.65), this.hitboxMat);
+    this.hitboxMesh.rotation.x = -Math.PI / 2;
+    this.hitboxMesh.position.set(0, 0.04, 0);
+    this.scene.add(this.hitboxMesh);
+
+    // 回避方向シアン矢印
+    this.escapeArrowGroup = new THREE.Group();
+    const arrowMat = new THREE.MeshBasicMaterial({ color: '#22d3ee' });
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 0.24), arrowMat);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.45, 4), arrowMat);
+    tip.rotation.z = -Math.PI / 2;
+    tip.position.x = 0.45;
+    this.escapeArrowGroup.add(shaft, tip);
+    this.escapeArrowGroup.visible = false;
+    this.scene.add(this.escapeArrowGroup);
+
+    // 超頻オーラリング
+    this.overdriveRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1.05, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#22d3ee',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.75,
+      })
+    );
+    this.overdriveRing.rotation.x = -Math.PI / 2;
+    this.overdriveRing.position.set(0, 0.06, 0);
+    this.overdriveRing.visible = false;
+    this.scene.add(this.overdriveRing);
+
+    // タイトル背景用の巨大赤メカ＋上空ドローン
+    const titleMech = buildBossModel('giant_claw');
+    this.titleMechGroup = titleMech.root;
+    this.titleMechGroup.position.set(3.2, 0, -14);
+    this.titleMechGroup.scale.setScalar(1.35);
+    this.scene.add(this.titleMechGroup);
+
+    for (let i = 0; i < 3; i++) {
+      const drone = buildEquipmentModel('summon_falcon_gunship');
+      drone.position.set(-4 + i * 4, 5.2 + (i % 2), -10 - i * 3);
+      drone.scale.setScalar(0.9);
+      this.titleDrones.push(drone);
+      this.scene.add(drone);
+    }
+
+    // 火力支援爆撃機
+    this.bomberGroup = new THREE.Group();
+    const fuselage = new THREE.Mesh(
+      new THREE.BoxGeometry(1.2, 0.5, 4.2),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.6 })
+    );
+    const wing = new THREE.Mesh(
+      new THREE.BoxGeometry(6.8, 0.16, 1.4),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.4 })
+    );
+    this.bomberGroup.add(fuselage, wing);
+    this.bomberGroup.visible = false;
+    this.scene.add(this.bomberGroup);
+
+    // 共有ユニットアセット（本格SD敵・随伴兵士モデル用）
+    this.sharedUnitAssets = createSharedUnitAssets();
+
+    // 二重構造エネルギー弾幕（白熱コア＋発光オーラ円錐）
+    const bulletCoreGeo = new THREE.CylinderGeometry(0.055, 0.055, 1.15, 6);
+    bulletCoreGeo.rotateX(-Math.PI / 2);
+    this.bulletCoreInstanced = new THREE.InstancedMesh(
+      bulletCoreGeo,
+      new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+      300
+    );
+    this.initInstancedMesh(this.bulletCoreInstanced);
+
+    const bulletGlowGeo = new THREE.ConeGeometry(0.16, 1.35, 8);
+    bulletGlowGeo.rotateX(-Math.PI / 2);
+    this.bulletGlowInstanced = new THREE.InstancedMesh(
+      bulletGlowGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      }),
+      300
+    );
+    this.initInstancedMesh(this.bulletGlowInstanced);
+
+    // 随伴兵士モデルプール（最大24体）
+    for (let i = 0; i < 24; i++) {
+      const s = buildSquadSoldierModel(this.sharedUnitAssets);
+      s.root.visible = false;
+      this.scene.add(s.root);
+      this.soldierPool.push({
+        root: s.root,
+        leftLeg: s.leftLeg,
+        rightLeg: s.rightLeg,
+        bodyMesh: s.bodyMesh,
+        headMesh: s.headMesh,
+        baseBodyMat: s.bodyMesh.material as THREE.Material,
+        baseHeadMat: s.headMesh.material as THREE.Material,
+      });
+    }
+
+    // ボス金色弱点ターゲットリング
+    this.bossWeakPointGroup = new THREE.Group();
+    const wpOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(1.1, 0.09, 10, 28),
+      new THREE.MeshBasicMaterial({ color: '#facc15' })
+    );
+    wpOuter.rotation.x = -Math.PI / 2;
+    this.bossWeakPointInner = new THREE.Mesh(
+      new THREE.CircleGeometry(0.95, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.35,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.bossWeakPointInner.rotation.x = -Math.PI / 2;
+    this.bossWeakPointInner.position.y = 0.02;
+    this.bossWeakPointGroup.add(wpOuter, this.bossWeakPointInner);
+    this.bossWeakPointGroup.visible = false;
+    this.scene.add(this.bossWeakPointGroup);
+
+    // Blender生成GLBモデルの非同期プリロード＆差し替え
+    void this.preloadGlbAssets();
+
+    // 敵の赤いプラズマ放物弾プール（最大16個）
+    const enemyProjGeo = new THREE.SphereGeometry(0.24, 10, 10);
+    const enemyProjMat = new THREE.MeshBasicMaterial({ color: '#ff3b30' });
+    for (let i = 0; i < 16; i++) {
+      const m = new THREE.Mesh(enemyProjGeo, enemyProjMat);
+      m.visible = false;
+      this.scene.add(m);
+      this.enemyProjMeshes.push(m);
+    }
+
+    // 衝撃波リングプール (16個)
+    for (let i = 0; i < 16; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.RingGeometry(0.65, 1.0, 24), mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.shockwaves.push({
+        active: false,
+        mesh,
+        mat,
+        life: 0,
+        maxLife: 0.36,
+        maxRadius: 2.4,
+      });
+    }
+
+    // ヒットX字スラッシュ閃光プール (24個)
+    for (let i = 0; i < 24; i++) {
+      const group = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      });
+      const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.09), mat);
+      s1.rotation.z = Math.PI / 4;
+      const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.09), mat);
+      s2.rotation.z = -Math.PI / 4;
+      group.add(s1, s2);
+      group.visible = false;
+      this.scene.add(group);
+      this.hitCrosses.push({
+        active: false,
+        group,
+        mat,
+        life: 0,
+        maxLife: 0.14,
+      });
+    }
+
+    this.particleInstanced = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.22, 0.22, 0.22),
+      new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+      this.maxParticles
+    );
+    this.initInstancedMesh(this.particleInstanced);
+
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.particles.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 0.4,
+        color: new THREE.Color('#facc15'),
+        size: 1,
+      });
+    }
+
+    this.applyStagePalette(0);
+  }
+
+  private applyStagePalette(stageIndex: number): void {
+    if (this.currentStageApplied === stageIndex) return;
+    this.currentStageApplied = stageIndex;
+    const stage = STAGES[stageIndex % STAGES.length];
+    const p = stage.palette;
+
+    (this.scene.background as THREE.Color).set(p.skyBottom);
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.set(p.fogColor);
+    }
+    this.ambientLight.color.set(p.ambientColor);
+    this.sunLight.color.set(p.sunColor);
+
+    this.roadMat.map = this.textures.getRoadTexture(p.roadColor, p.roadLineColor);
+    this.roadMat.needsUpdate = true;
+
+    this.waterMesh.visible = stage.hasWater;
+    if (stage.hasWater) {
+      this.waterMat.map = this.textures.getWaterTexture(p.waterColor);
+      this.waterMat.needsUpdate = true;
+    }
+
+    this.pylonMat.color.set(p.pylonColor);
+    this.cableMat.color.set(p.cableColor);
+    this.craneMat.color.set(p.craneColor);
+    this.buildingMat.map = this.textures.getBuildingWindowTexture(
+      p.buildingColor,
+      p.buildingEmissive
+    );
+    this.buildingMat.needsUpdate = true;
+  }
+
+  renderFrame(snap: FrameSnapshot): void {
+    const dt = this.lastFrameTime > 0 ? Math.min(0.05, snap.time - this.lastFrameTime) : 1 / 60;
+    this.lastFrameTime = snap.time;
+
+    this.applyStagePalette(snap.stageIndex);
+
+    // 道路＆海面スクロール
+    if (this.roadMat.map) {
+      this.roadMat.map.offset.y = -(snap.scrollDistance * 0.085) % 1;
+    }
+    if (this.waterMat.map) {
+      this.waterMat.map.offset.y = -(snap.scrollDistance * 0.025) % 1;
+    }
+
+    // 斜張橋＆遠景ビル循環
+    const bridgeSpan = 32 * 5;
+    for (let i = 0; i < this.bridgeSegments.length; i++) {
+      const z = ((10 - i * 32 + snap.scrollDistance) % bridgeSpan + bridgeSpan) % bridgeSpan - 140;
+      this.bridgeSegments[i].position.z = z;
+    }
+    const bldgSpan = 28 * 6;
+    for (let i = 0; i < this.buildingSegments.length; i++) {
+      const z = ((12 - i * 28 + snap.scrollDistance * 0.72) % bldgSpan + bldgSpan) % bldgSpan - 150;
+      this.buildingSegments[i].position.z = z;
+    }
+
+    // タイトル用巨大赤メカ＆ドローン表示制御
+    const showTitleScene = snap.cameraMode !== 'battle';
+    this.titleMechGroup.visible = showTitleScene;
+    if (showTitleScene) {
+      this.titleMechGroup.position.y = Math.sin(snap.time * 1.5) * 0.25;
+      this.titleMechGroup.rotation.y = -0.35 + Math.sin(snap.time * 0.6) * 0.08;
+    }
+    for (let i = 0; i < this.titleDrones.length; i++) {
+      const d = this.titleDrones[i];
+      d.visible = showTitleScene;
+      if (showTitleScene) {
+        d.position.y = 5.2 + Math.sin(snap.time * 2.4 + i) * 0.4;
+        d.position.x = -4 + i * 4 + Math.cos(snap.time + i) * 0.8;
+      }
+    }
+
+    // ホバー輸送艇の遠景巡回
+    for (let i = 0; i < this.hoverCarriers.length; i++) {
+      const c = this.hoverCarriers[i];
+      c.position.x = (i === 0 ? -18 : 19) + Math.sin(snap.time * 0.35 + i) * 4;
+      c.position.y = 18 + i * 3 + Math.sin(snap.time * 1.4 + i) * 0.4;
+      c.position.z = -52 - i * 24 + ((snap.time * 3.5) % 40);
+    }
+
+    // 自機（隊長）＆歩行アニメ＆重装甲＆リコイル＆マズルフラッシュ＆危険状態更新
+    const isMovingBattle = snap.cameraMode === 'battle' || snap.cameraMode === 'transition';
+    const walkPhase = snap.time * 12;
+    const stride = isMovingBattle ? Math.sin(walkPhase) : 0;
+    const capBob = isMovingBattle ? Math.abs(Math.cos(walkPhase)) * 0.08 : 0;
+    this.captainGroup.position.set(snap.playerX, capBob, 0);
+    this.captainGroup.rotation.z = Math.max(-0.18, Math.min(0.18, -snap.playerMoveTilt * 0.08));
+    this.captainGroup.rotation.y =
+      snap.cameraMode === 'title' ? 0.35 : -snap.aimYaw * 0.55;
+    const tier = snap.cameraMode === 'battle' ? snap.captainEvolutionTier : 0;
+    this.captainEvo1.visible = tier >= 1;
+    this.captainEvo2.visible = tier >= 2;
+    this.captainEvo3.visible = tier >= 3;
+    this.captainGroup.scale.setScalar(
+      this.captainIsGlb ? 1.08 + tier * 0.08 : 1.0 + tier * 0.07
+    );
+    this.captainLeftLeg.rotation.x = stride * 0.55;
+    this.captainRightLeg.rotation.x = -stride * 0.55;
+    this.captainLeftArm.rotation.x = -stride * 0.35;
+    this.captainRightArm.rotation.x = snap.muzzleFlash > 0.1 ? -0.18 : stride * 0.18;
+    const baseRecoilZ = this.captainIsGlb ? 0.28 : -0.26;
+    const recoilDir = this.captainIsGlb ? -1 : 1;
+    this.captainWeaponRecoilGroup.position.z =
+      baseRecoilZ + recoilDir * Math.max(snap.muzzleFlash, snap.playerShootRecoil) * 0.1;
+
+    this.captainScarf.rotation.z = Math.sin(snap.time * 10) * 0.14;
+    this.captainScarf.rotation.x = 0.08 + Math.cos(snap.time * 8) * 0.06;
+    this.captainHeavyArmor.visible = snap.hasHeavyArmor;
+    this.captainMuzzleFlash.visible = snap.muzzleFlash > 0.12 && snap.cameraMode === 'battle';
+    if (this.captainMuzzleFlash.visible) {
+      this.captainMuzzleFlash.rotation.z = snap.time * 40;
+      this.captainMuzzleFlash.scale.setScalar(0.85 + snap.muzzleFlash * 0.65);
+    }
+
+    if (snap.primaryWeaponId !== this.currentPrimaryId) {
+      this.currentPrimaryId = snap.primaryWeaponId;
+      this.captainWeaponAnchor.clear();
+      const model = buildEquipmentModel(this.currentPrimaryId);
+      model.scale.setScalar(0.82);
+      this.captainWeaponAnchor.add(model);
+    }
+
+    if (snap.dangerState.inDanger !== this.lastMarkerDanger) {
+      this.lastMarkerDanger = snap.dangerState.inDanger;
+      this.markerMat.map = this.textures.getPlayerMarkerTexture(this.lastMarkerDanger);
+      this.markerMat.needsUpdate = true;
+      this.hitboxMat.map = this.textures.getHitboxRingTexture(this.lastMarkerDanger);
+      this.hitboxMat.needsUpdate = true;
+    }
+
+    this.markerSprite.visible = snap.cameraMode === 'battle';
+    this.markerSprite.position.set(snap.playerX, 2.2 + Math.sin(snap.time * 4) * 0.08, 0);
+    this.hitboxMesh.visible = snap.cameraMode === 'battle';
+    this.hitboxMesh.position.set(snap.playerX, 0.04, 0);
+
+    this.escapeArrowGroup.visible =
+      snap.cameraMode === 'battle' &&
+      snap.dangerState.inDanger &&
+      snap.dangerState.escapeDir !== 0;
+    if (this.escapeArrowGroup.visible) {
+      const dir = snap.dangerState.escapeDir;
+      this.escapeArrowGroup.position.set(
+        snap.playerX + dir * (1.25 + Math.sin(snap.time * 14) * 0.15),
+        0.55,
+        0
+      );
+      this.escapeArrowGroup.rotation.y = dir > 0 ? 0 : Math.PI;
+    }
+
+    this.overdriveRing.visible = snap.overdriveActive && snap.cameraMode === 'battle';
+    if (this.overdriveRing.visible) {
+      this.overdriveRing.position.set(snap.playerX, 0.06, 0);
+      this.overdriveRing.rotation.z = snap.time * 4;
+    }
+
+    // カメラ位置（迫力の近距離パース：タイトルローアングル ↔ 戦闘追従カメラ シームレス補間）
+    this.camBattlePos.set(snap.playerX * 0.22, 7.6, 9.4);
+    this.camBattleLook.set(snap.playerX * 0.16, 0.9, -13.5);
+
+    if (snap.cameraMode === 'title') {
+      this.camera.position.copy(this.camTitlePos);
+      this.camera.lookAt(this.camTitleLook);
+    } else if (snap.cameraMode === 'transition') {
+      const t = 1 - Math.pow(1 - snap.transitionProgress, 3);
+      this.camera.position.lerpVectors(this.camTitlePos, this.camBattlePos, t);
+      this.camCurrentLook.lerpVectors(this.camTitleLook, this.camBattleLook, t);
+      this.camera.lookAt(this.camCurrentLook);
+    } else {
+      this.camera.position.lerp(this.camBattlePos, 0.16);
+      this.camera.lookAt(this.camBattleLook);
+    }
+
+    // 随伴兵士 本格SDモデルプール同期
+    const soldierCount = Math.min(this.soldierPool.length, snap.soldiers.length);
+    for (let i = 0; i < this.soldierPool.length; i++) {
+      const sModel = this.soldierPool[i];
+      if (i >= soldierCount) {
+        sModel.root.visible = false;
+        continue;
+      }
+      const s = snap.soldiers[i];
+      sModel.root.visible = true;
+      const sc = 0.86 + s.rank * 0.08;
+      const phase = snap.time * 11 + i * 0.9;
+      const swing = Math.sin(phase);
+      const bob = Math.abs(Math.cos(phase)) * 0.07;
+
+      sModel.root.position.set(s.x, bob, s.z);
+      sModel.root.scale.setScalar(sc);
+      sModel.leftLeg.rotation.x = swing * 0.55;
+      sModel.rightLeg.rotation.x = -swing * 0.55;
+
+      const bodyMat =
+        s.rank >= 2
+          ? this.sharedUnitAssets.matSoldierGold
+          : s.rank >= 1
+            ? this.sharedUnitAssets.matSoldierCyanHelm
+            : sModel.baseBodyMat;
+      const headMat =
+        s.rank >= 2
+          ? this.sharedUnitAssets.matSoldierGold
+          : s.rank >= 1
+            ? this.sharedUnitAssets.matSoldierCyanHelm
+            : sModel.baseHeadMat;
+      if (sModel.bodyMesh.material !== bodyMat) sModel.bodyMesh.material = bodyMat;
+      if (sModel.headMesh.material !== headMat) sModel.headMesh.material = headMat;
+    }
+
+    // 二重構造エネルギー弾幕 InstancedMesh
+    const bulletCount = Math.min(300, snap.bullets.length);
+    this.bulletCoreInstanced.count = bulletCount;
+    this.bulletGlowInstanced.count = bulletCount;
+    for (let i = 0; i < bulletCount; i++) {
+      const b = snap.bullets[i];
+      const yaw = Math.atan2(-b.vx, -b.vz);
+      const lenScale = b.isBeam ? b.scale * 2.5 : b.scale * 1.15;
+      const widthScale = b.scale * (b.widthScale ?? 1);
+
+      this.dummy.position.set(b.x, b.y, b.z);
+      this.dummy.rotation.set(0, yaw, 0);
+      this.dummy.scale.set(widthScale, b.scale, lenScale);
+      this.dummy.updateMatrix();
+      this.bulletCoreInstanced.setMatrixAt(i, this.dummy.matrix);
+
+      this.dummy.scale.set(widthScale * 1.15, b.scale * 1.15, lenScale * 1.12);
+      this.dummy.updateMatrix();
+      this.bulletGlowInstanced.setMatrixAt(i, this.dummy.matrix);
+      this.tmpColor.set(b.color);
+      this.bulletGlowInstanced.setColorAt(i, this.tmpColor);
+    }
+    this.bulletCoreInstanced.instanceMatrix.needsUpdate = true;
+    this.bulletGlowInstanced.instanceMatrix.needsUpdate = true;
+    if (this.bulletGlowInstanced.instanceColor) {
+      this.bulletGlowInstanced.instanceColor.needsUpdate = true;
+    }
+
+    // 敵 本格SDモデルプール同期（歩行アニメ・個体別白フラッシュ・被弾時ミニHPバー）
+    const activeEnemyIds = new Set<number>();
+    for (const e of snap.enemies) {
+      activeEnemyIds.add(e.id);
+      let inst = this.enemyPool.get(e.id);
+      if (inst && inst.kind !== e.kind) {
+        inst.root.visible = false;
+        const freeList = this.enemyFreePool.get(inst.kind) ?? [];
+        if (freeList.length < 32) {
+          freeList.push(inst);
+          this.enemyFreePool.set(inst.kind, freeList);
+        } else {
+          this.scene.remove(inst.root);
+        }
+        inst = undefined;
+      }
+      if (!inst) {
+        const freeList = this.enemyFreePool.get(e.kind);
+        inst = freeList?.pop();
+        if (inst) {
+          inst.root.visible = true;
+        } else {
+          inst = buildEnemyUnitModel(e.kind, this.sharedUnitAssets);
+          this.scene.add(inst.root);
+        }
+        this.enemyPool.set(e.id, inst);
+      }
+
+      const hover = e.kind === 'drone' ? Math.sin(snap.time * 6 + e.id) * 0.25 : 0;
+      const isStatic = e.kind === 'drone' || e.kind === 'barricade';
+      const walkPhase = snap.time * 9 + e.id * 0.7;
+      const walkBob = isStatic ? 0 : Math.abs(Math.cos(walkPhase)) * 0.06;
+      const swing = isStatic ? 0 : Math.sin(walkPhase) * 0.5;
+
+      inst.root.position.set(e.x, e.y + hover + walkBob, e.z);
+      inst.root.scale.setScalar(e.scale);
+      inst.root.rotation.z = e.hitFlash > 0.2 ? Math.sin(snap.time * 40) * 0.1 : 0;
+
+      if (inst.leftLeg) inst.leftLeg.rotation.x = swing;
+      if (inst.rightLeg) inst.rightLeg.rotation.x = -swing;
+      if (inst.leftArm) inst.leftArm.rotation.x = -swing * 0.6;
+      if (inst.rightArm) inst.rightArm.rotation.x = swing * 0.6;
+      if (inst.rotors) {
+        for (const r of inst.rotors) r.rotation.z = snap.time * 14;
+      }
+      if (inst.shieldRing) inst.shieldRing.visible = e.shielded;
+
+      const flashing = e.hitFlash > 0.25;
+      for (const ft of inst.flashTargets) {
+        const nextMat = flashing ? this.sharedUnitAssets.matFlash : ft.baseMat;
+        if (ft.mesh.material !== nextMat) {
+          ft.mesh.material = nextMat;
+        }
+      }
+
+      const showHp = e.hpRatio > 0 && e.hpRatio < 0.995;
+      inst.hpBarGroup.visible = showHp;
+      if (showHp) {
+        const clamped = Math.max(0.02, Math.min(1, e.hpRatio));
+        inst.hpBarFill.scale.x = clamped;
+        inst.hpBarFill.position.x = -0.45 * (1 - clamped);
+      }
+    }
+    for (const [id, inst] of this.enemyPool.entries()) {
+      if (!activeEnemyIds.has(id)) {
+        inst.root.visible = false;
+        const freeList = this.enemyFreePool.get(inst.kind) ?? [];
+        if (freeList.length < 32) {
+          freeList.push(inst);
+          this.enemyFreePool.set(inst.kind, freeList);
+        } else {
+          this.scene.remove(inst.root);
+        }
+        this.enemyPool.delete(id);
+      }
+    }
+
+    // 敵の赤いプラズマ放物弾プール同期
+    const projCount = Math.min(this.enemyProjMeshes.length, snap.enemyProjectiles.length);
+    for (let i = 0; i < this.enemyProjMeshes.length; i++) {
+      const m = this.enemyProjMeshes[i];
+      if (i >= projCount) {
+        m.visible = false;
+        continue;
+      }
+      const p = snap.enemyProjectiles[i];
+      m.visible = true;
+      m.position.set(p.x, p.y, p.z);
+      m.scale.setScalar(1 + Math.sin(snap.time * 18 + i) * 0.15);
+    }
+
+    // 副武器＆召喚物
+    this.syncDynamicEquipmentMeshes(snap);
+
+    // ゲート同期
+    this.syncGates(snap);
+
+    // 危険エリア＆安全誘導
+    this.syncHazards(snap);
+
+    // 遭遇ノード・宝箱
+    this.syncEncounters(snap);
+
+    // ボスモデル
+    this.syncBoss(snap);
+
+    // 爆撃機オーバーフライ
+    const airActive = Math.max(snap.manualSupportActive, snap.airstrikeActive);
+    this.bomberGroup.visible = airActive > 0;
+    if (this.bomberGroup.visible) {
+      const z = 12 - (1 - airActive) * 76;
+      this.bomberGroup.position.set(Math.sin(snap.time * 4) * 1.2, 8.5, z);
+    }
+
+    // パーティクル＆衝撃波＆X字ヒット閃光更新
+    this.updateParticles(dt, snap);
+    this.updateShockwavesAndCrosses(dt, snap);
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private syncDynamicEquipmentMeshes(snap: FrameSnapshot): void {
+    const activeSubIds = new Set(snap.subweapons.map((s) => s.id));
+    for (const [id, mesh] of this.subweaponMeshes.entries()) {
+      if (!activeSubIds.has(id)) {
+        this.scene.remove(mesh);
+        this.subweaponMeshes.delete(id);
+      }
+    }
+    for (const sub of snap.subweapons) {
+      let mesh = this.subweaponMeshes.get(sub.id);
+      if (!mesh) {
+        mesh = buildEquipmentModel(sub.id);
+        mesh.scale.setScalar(0.58);
+        this.subweaponMeshes.set(sub.id, mesh);
+        this.scene.add(mesh);
+      }
+      mesh.position.set(sub.x, sub.y, sub.z);
+      mesh.rotation.y = snap.time * 2.2;
+    }
+
+    const activeSumIds = new Set(snap.summons.map((s) => s.id));
+    for (const [id, mesh] of this.summonMeshes.entries()) {
+      if (!activeSumIds.has(id)) {
+        this.scene.remove(mesh);
+        this.summonMeshes.delete(id);
+      }
+    }
+    for (const sum of snap.summons) {
+      let mesh = this.summonMeshes.get(sum.id);
+      if (!mesh) {
+        mesh = buildEquipmentModel(sum.id);
+        mesh.scale.setScalar(0.78);
+        this.summonMeshes.set(sum.id, mesh);
+        this.scene.add(mesh);
+      }
+      mesh.position.set(sum.x, sum.y + Math.sin(snap.time * 3.5) * 0.12, sum.z);
+    }
+  }
+
+  private syncGates(snap: FrameSnapshot): void {
+    const activeIds = new Set(snap.gates.map((g) => g.id));
+    for (const [id, bundle] of this.gateMeshes.entries()) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(bundle.group);
+        bundle.frameMat.dispose();
+        bundle.panelMat.dispose();
+        bundle.glowMat.dispose();
+        this.gateMeshes.delete(id);
+      }
+    }
+
+    for (const g of snap.gates) {
+      let bundle = this.gateMeshes.get(g.id);
+      if (!bundle) {
+        const group = new THREE.Group();
+        const frameMat = new THREE.MeshStandardMaterial({
+          color: '#38bdf8',
+          emissive: '#0284c7',
+          emissiveIntensity: 0.45,
+          fog: false,
+        });
+        const leftPillar = new THREE.Mesh(this.gatePillarGeo, frameMat);
+        leftPillar.position.set(-1.92, 1.48, 0);
+        const rightPillar = new THREE.Mesh(this.gatePillarGeo, frameMat);
+        rightPillar.position.set(1.92, 1.48, 0);
+        const topBeam = new THREE.Mesh(this.gateBeamGeo, frameMat);
+        topBeam.position.set(0, 2.92, 0);
+
+        const panelMat = new THREE.MeshBasicMaterial({
+          transparent: true,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          fog: false,
+        });
+        const panel = new THREE.Mesh(this.gatePanelGeo, panelMat);
+        panel.position.set(0, 1.62, 0);
+
+        const glowMat = new THREE.MeshBasicMaterial({
+          color: '#38bdf8',
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const floorGlow = new THREE.Mesh(this.gateFloorGlowGeo, glowMat);
+        floorGlow.rotation.x = -Math.PI / 2;
+        floorGlow.position.set(0, 0.03, 1.8);
+
+        group.add(leftPillar, rightPillar, topBeam, panel, floorGlow);
+        this.scene.add(group);
+        bundle = { group, frameMat, panelMat, glowMat, lastKey: '' };
+        this.gateMeshes.set(g.id, bundle);
+      }
+
+      bundle.group.visible = !g.passed;
+      const shakeX = g.hitFlash > 0.05 ? Math.sin(snap.time * 65) * 0.08 * g.hitFlash : 0;
+      bundle.group.position.set(g.x + shakeX, 0, g.z);
+
+      const frameColor =
+        g.visualType === 'red'
+          ? '#ef4444'
+          : g.visualType === 'green' || g.visualType === 'subweapon'
+            ? '#10b981'
+            : g.visualType === 'summon'
+              ? '#f97316'
+              : '#38bdf8';
+
+      if (g.hitFlash > 0.2) {
+        bundle.frameMat.color.set('#fde047');
+        bundle.frameMat.emissive.set('#facc15');
+        bundle.frameMat.emissiveIntensity = 0.9;
+      } else {
+        bundle.frameMat.color.set(frameColor);
+        bundle.frameMat.emissive.set(frameColor);
+        bundle.frameMat.emissiveIntensity = 0.45;
+      }
+
+      const progBucket = Math.round(g.invertProgress * 4);
+      const texKey = `${g.visualType}_${g.labelMain}_${g.labelSub}_${progBucket}`;
+      if (bundle.lastKey !== texKey) {
+        bundle.lastKey = texKey;
+        bundle.glowMat.color.set(frameColor);
+        const tex = this.textures.getGatePanelTexture(
+          g.visualType,
+          g.labelTop,
+          g.labelMain,
+          g.labelSub,
+          g.invertProgress
+        );
+        tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+        bundle.panelMat.map = tex;
+        bundle.panelMat.needsUpdate = true;
+      }
+    }
+  }
+
+  private syncHazards(snap: FrameSnapshot): void {
+    const activeIds = new Set(snap.hazards.map((h) => h.id));
+    for (const [id, bundle] of this.hazardMeshes.entries()) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(bundle.group);
+        bundle.fillMesh.geometry.dispose();
+        bundle.fillMat.dispose();
+        bundle.borderMat.dispose();
+        this.hazardMeshes.delete(id);
+      }
+    }
+
+    for (const h of snap.hazards) {
+      let bundle = this.hazardMeshes.get(h.id);
+      if (!bundle) {
+        const group = new THREE.Group();
+        const fillMat = new THREE.MeshBasicMaterial({
+          color: '#ef4444',
+          transparent: true,
+          opacity: 0.35,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const borderMat = new THREE.MeshBasicMaterial({
+          color: '#fca5a5',
+          transparent: true,
+          opacity: 0.9,
+          side: THREE.DoubleSide,
+        });
+        const geo =
+          h.kind === 'red_circle'
+            ? new THREE.CircleGeometry(h.width * 0.5, 24)
+            : new THREE.PlaneGeometry(h.width, h.length);
+        const fillMesh = new THREE.Mesh(geo, fillMat);
+        fillMesh.rotation.x = -Math.PI / 2;
+        group.add(fillMesh);
+        this.scene.add(group);
+        bundle = { group, fillMesh, fillMat, borderMat };
+        this.hazardMeshes.set(h.id, bundle);
+      }
+
+      bundle.group.position.set(h.x, 0.05, h.z);
+      if (h.kind === 'premonition_line') {
+        bundle.fillMat.color.set('#34d399');
+        bundle.fillMat.opacity = 0.25 + Math.sin(snap.time * 10) * 0.1;
+      } else if (h.kind === 'ultimate') {
+        bundle.fillMat.color.set('#dc2626');
+        bundle.fillMat.opacity = 0.48 + Math.sin(snap.time * 16) * 0.16;
+      } else {
+        const ratio = 1 - Math.max(0, h.countdown / Math.max(0.1, h.maxCountdown));
+        bundle.fillMat.color.set(h.armorPiercing ? '#f97316' : '#ef4444');
+        bundle.fillMat.opacity = 0.22 + ratio * 0.42;
+      }
+    }
+  }
+
+  private syncEncounters(snap: FrameSnapshot): void {
+    const activeIds = new Set(snap.encounters.map((n) => n.id));
+    for (const [id, group] of this.encounterMeshes.entries()) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(group);
+        this.encounterMeshes.delete(id);
+      }
+    }
+
+    for (const node of snap.encounters) {
+      let group = this.encounterMeshes.get(node.id);
+      if (!group) {
+        group = new THREE.Group();
+        const ringColor =
+          node.kind === 'chest'
+            ? '#facc15'
+            : node.kind === 'decode_pad'
+              ? '#38bdf8'
+              : '#fde047';
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(node.radius * 0.72, node.radius, 24),
+          new THREE.MeshBasicMaterial({ color: ringColor, side: THREE.DoubleSide })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.07;
+        group.add(ring);
+
+        if (node.kind === 'chest') {
+          const box = new THREE.Mesh(
+            new THREE.BoxGeometry(1.3, 0.95, 0.95),
+            new THREE.MeshStandardMaterial({
+              color: '#facc15',
+              emissive: '#f59e0b',
+              emissiveIntensity: 0.65,
+              metalness: 0.6,
+            })
+          );
+          box.position.y = 0.6;
+          group.add(box);
+        }
+        this.scene.add(group);
+        this.encounterMeshes.set(node.id, group);
+      }
+      group.position.set(node.x, 0, node.z);
+      group.rotation.y = snap.time * 1.4;
+    }
+  }
+
+  private resolveAssetUrl(relPath: string): string {
+    try {
+      return new URL(relPath, this.baseUrl).href;
+    } catch {
+      return relPath;
+    }
+  }
+
+  private async loadGlb(relPath: string, castShadow = true): Promise<THREE.Group | null> {
+    try {
+      const url = this.resolveAssetUrl(relPath);
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const buf = await res.arrayBuffer();
+      return await new Promise<THREE.Group>((resolve, reject) => {
+        this.gltfLoader.parse(
+          buf,
+          '',
+          (gltf) => {
+            gltf.scene.traverse((obj) => {
+              if ((obj as THREE.Mesh).isMesh) {
+                obj.castShadow = castShadow;
+              }
+            });
+            resolve(gltf.scene);
+          },
+          (err) => reject(err)
+        );
+      });
+    } catch (err) {
+      console.warn(`[BattleRenderer] GLB load fallback (${relPath}):`, err);
+      return null;
+    }
+  }
+
+  private async preloadGlbAssets(): Promise<void> {
+    await Promise.all([
+      this.loadCaptainGlb(),
+      this.loadSoldierGlb(),
+      this.ensureBossGlb('giant_claw'),
+      this.ensureBossGlb('molten_dread'),
+      this.ensureBossGlb('azure_valkyrie'),
+    ]);
+  }
+
+  private async loadCaptainGlb(): Promise<void> {
+    const glb = await this.loadGlb('models/captain.glb');
+    if (!glb) return;
+
+    glb.scale.setScalar(1.08);
+    const prevPos = this.captainGroup.position.clone();
+    const prevRot = this.captainGroup.rotation.clone();
+    this.scene.remove(this.captainGroup);
+
+    const safeDummy = (): THREE.Group => new THREE.Group();
+    this.captainGroup = glb;
+    this.captainGroup.position.copy(prevPos);
+    this.captainGroup.rotation.copy(prevRot);
+
+    this.captainScarf = glb.getObjectByName('ScarfTail') ?? glb.getObjectByName('ScarfRoot') ?? safeDummy();
+    this.captainWeaponRecoilGroup = glb.getObjectByName('WeaponRecoilGroup') ?? safeDummy();
+    this.captainWeaponAnchor = glb.getObjectByName('WeaponAnchor') ?? safeDummy();
+    this.captainHeavyArmor = glb.getObjectByName('HeavyArmor') ?? safeDummy();
+    this.captainMuzzleFlash = glb.getObjectByName('MuzzleFlash') ?? safeDummy();
+    this.captainLeftLeg = glb.getObjectByName('LeftLeg') ?? safeDummy();
+    this.captainRightLeg = glb.getObjectByName('RightLeg') ?? safeDummy();
+    this.captainLeftArm = glb.getObjectByName('LeftArm') ?? safeDummy();
+    this.captainRightArm = glb.getObjectByName('RightArm') ?? safeDummy();
+    this.captainEvo1 = glb.getObjectByName('EvoTier1') ?? safeDummy();
+    this.captainEvo2 = glb.getObjectByName('EvoTier2') ?? safeDummy();
+    this.captainEvo3 = glb.getObjectByName('EvoTier3') ?? safeDummy();
+    this.captainHeavyArmor.visible = false;
+    this.captainEvo1.visible = false;
+    this.captainEvo2.visible = false;
+    this.captainEvo3.visible = false;
+    this.captainMuzzleFlash.visible = false;
+    this.captainIsGlb = true;
+
+    if (this.currentPrimaryId !== 'primary_blue_falcon') {
+      this.captainWeaponAnchor.clear();
+      const model = buildEquipmentModel(this.currentPrimaryId);
+      model.scale.setScalar(0.82);
+      this.captainWeaponAnchor.add(model);
+    }
+
+    this.scene.add(this.captainGroup);
+  }
+
+  private async loadSoldierGlb(): Promise<void> {
+    const template = await this.loadGlb('models/soldier.glb', false);
+    if (!template) return;
+
+    for (let i = 0; i < this.soldierPool.length; i++) {
+      const old = this.soldierPool[i];
+      const clone = template.clone(true);
+      clone.visible = old.root.visible;
+      clone.position.copy(old.root.position);
+      clone.scale.copy(old.root.scale);
+      this.scene.remove(old.root);
+      this.scene.add(clone);
+
+      const bodyMesh =
+        (clone.getObjectByName('BodyMesh') as THREE.Mesh | undefined) ??
+        new THREE.Mesh(this.sharedUnitAssets.geoSoldierBody, this.sharedUnitAssets.matSoldierBlue);
+      const headMesh =
+        (clone.getObjectByName('HeadMesh') as THREE.Mesh | undefined) ??
+        new THREE.Mesh(
+          this.sharedUnitAssets.geoSoldierHead,
+          this.sharedUnitAssets.matSoldierCyanHelm
+        );
+
+      this.soldierPool[i] = {
+        root: clone,
+        leftLeg: clone.getObjectByName('LeftLeg') ?? new THREE.Group(),
+        rightLeg: clone.getObjectByName('RightLeg') ?? new THREE.Group(),
+        bodyMesh,
+        headMesh,
+        baseBodyMat: bodyMesh.material as THREE.Material,
+        baseHeadMat: headMesh.material as THREE.Material,
+      };
+    }
+  }
+
+  private createBossBundleFromGlb(template: THREE.Group): BossVisualBundle {
+    const root = template.clone(true);
+    const emissiveTargets: BossEmissiveTarget[] = [];
+
+    root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        if (mesh.material && !Array.isArray(mesh.material)) {
+          const clonedMat = mesh.material.clone();
+          mesh.material = clonedMat;
+          if (clonedMat instanceof THREE.MeshStandardMaterial) {
+            emissiveTargets.push({
+              mat: clonedMat,
+              baseColor: clonedMat.color.clone(),
+              baseEmissive: clonedMat.emissive.clone(),
+              baseIntensity: clonedMat.emissiveIntensity,
+            });
+          }
+        }
+      }
+    });
+
+    return {
+      root,
+      leftPart: root.getObjectByName('LeftPart') ?? new THREE.Group(),
+      rightPart: root.getObjectByName('RightPart') ?? new THREE.Group(),
+      core: root.getObjectByName('Core') ?? new THREE.Group(),
+      weaponRig: root.getObjectByName('WeaponRig') ?? null,
+      emissiveTargets,
+      isGlb: true,
+      lastLeftVisible: true,
+      lastRightVisible: true,
+    };
+  }
+
+  private async ensureBossGlb(bossId: BossId): Promise<void> {
+    if (this.bossGlbTemplates.has(bossId) || this.bossGlbLoading.has(bossId)) return;
+    this.bossGlbLoading.add(bossId);
+    const template = await this.loadGlb(`models/boss_${bossId}.glb`);
+    this.bossGlbLoading.delete(bossId);
+    if (!template) return;
+
+    this.bossGlbTemplates.set(bossId, template);
+
+    // タイトル用巨大メカも GLB へ差し替え
+    if (bossId === 'giant_claw' && this.titleMechGroup) {
+      const titleClone = template.clone(true);
+      titleClone.position.copy(this.titleMechGroup.position);
+      titleClone.rotation.copy(this.titleMechGroup.rotation);
+      titleClone.scale.copy(this.titleMechGroup.scale);
+      titleClone.visible = this.titleMechGroup.visible;
+      this.scene.remove(this.titleMechGroup);
+      this.titleMechGroup = titleClone;
+      this.scene.add(this.titleMechGroup);
+    }
+
+    const existing = this.bossBundles.get(bossId);
+    if (existing && !existing.isGlb) {
+      const next = this.createBossBundleFromGlb(template);
+      next.root.visible = existing.root.visible;
+      next.root.position.copy(existing.root.position);
+      next.lastLeftVisible = existing.lastLeftVisible;
+      next.lastRightVisible = existing.lastRightVisible;
+      this.scene.remove(existing.root);
+      this.scene.add(next.root);
+      this.bossBundles.set(bossId, next);
+    }
+  }
+
+  private spawnBurstAndShockwave(
+    x: number,
+    y: number,
+    z: number,
+    color: string,
+    count: number,
+    speed: number,
+    maxRadius: number
+  ): void {
+    let spawned = 0;
+    for (const p of this.particles) {
+      if (p.active) continue;
+      p.active = true;
+      p.x = x;
+      p.y = y;
+      p.z = z;
+      const a = Math.random() * Math.PI * 2;
+      const up = 0.4 + Math.random() * 0.9;
+      p.vx = Math.cos(a) * speed * (0.4 + Math.random() * 0.8);
+      p.vy = up * speed;
+      p.vz = Math.sin(a) * speed * (0.4 + Math.random() * 0.8);
+      p.life = 0;
+      p.maxLife = 0.42 + Math.random() * 0.25;
+      p.color.set(color);
+      p.size = 1.1 + Math.random() * 0.9;
+      spawned++;
+      if (spawned >= count) break;
+    }
+
+    const slot = this.shockwaves.find((s) => !s.active);
+    if (slot) {
+      slot.active = true;
+      slot.life = 0;
+      slot.maxRadius = maxRadius;
+      slot.mat.color.set(color);
+      slot.mesh.position.set(x, 0.12, z);
+      slot.mesh.scale.setScalar(0.3);
+      slot.mesh.visible = true;
+    }
+  }
+
+  private syncBoss(snap: FrameSnapshot): void {
+    for (const [id, bundle] of this.bossBundles.entries()) {
+      bundle.root.visible = snap.boss?.id === id;
+    }
+    if (!snap.boss) {
+      this.bossWeakPointGroup.visible = false;
+      return;
+    }
+
+    let bundle = this.bossBundles.get(snap.boss.id);
+    if (!bundle) {
+      const glbTemplate = this.bossGlbTemplates.get(snap.boss.id);
+      if (glbTemplate) {
+        bundle = this.createBossBundleFromGlb(glbTemplate);
+      } else {
+        const proc = buildBossModel(snap.boss.id);
+        bundle = {
+          root: proc.root,
+          leftPart: proc.leftPart,
+          rightPart: proc.rightPart,
+          core: proc.core,
+          weaponRig: null,
+          emissiveTargets: [],
+          isGlb: false,
+          lastLeftVisible: true,
+          lastRightVisible: true,
+        };
+        void this.ensureBossGlb(snap.boss.id);
+      }
+      this.bossBundles.set(snap.boss.id, bundle);
+      this.scene.add(bundle.root);
+    }
+
+    bundle.root.visible = true;
+    const chargeShake =
+      snap.boss.attackCharge > 0.1 ? Math.sin(snap.time * 55) * 0.08 * snap.boss.attackCharge : 0;
+    bundle.root.position.set(
+      snap.boss.x + chargeShake,
+      Math.sin(snap.time * 2.2) * 0.18,
+      snap.boss.z
+    );
+
+    const leftPart = snap.boss.parts.find((p) => p.side === 'left');
+    const rightPart = snap.boss.parts.find((p) => p.side === 'right');
+    const leftVisible = leftPart ? !leftPart.destroyed : false;
+    const rightVisible = rightPart ? !rightPart.destroyed : false;
+
+    if (bundle.lastLeftVisible && !leftVisible) {
+      this.spawnBurstAndShockwave(snap.boss.x - 2.55, 1.8, snap.boss.z + 1.0, '#facc15', 22, 10, 3.6);
+    }
+    if (bundle.lastRightVisible && !rightVisible) {
+      this.spawnBurstAndShockwave(snap.boss.x + 2.55, 1.8, snap.boss.z + 1.0, '#facc15', 22, 10, 3.6);
+    }
+    bundle.lastLeftVisible = leftVisible;
+    bundle.lastRightVisible = rightVisible;
+
+    bundle.leftPart.visible = leftVisible;
+    bundle.rightPart.visible = rightVisible;
+
+    const coreScale = snap.boss.brokenState
+      ? 1.32 + Math.sin(snap.time * 14) * 0.16
+      : 1.0 + snap.boss.attackCharge * 0.25;
+    bundle.core.scale.setScalar(coreScale);
+
+    if (bundle.weaponRig) {
+      bundle.weaponRig.rotation.y = Math.sin(snap.time * 1.1) * 0.12;
+      if (snap.boss.attackCharge > 0.1) {
+        bundle.weaponRig.position.z = Math.sin(snap.time * 60) * 0.06 * snap.boss.attackCharge;
+      }
+    }
+
+    // 被弾フラッシュ＆攻撃前チャージ発光
+    const hitFlashing = snap.boss.hitFlash > 0.3;
+    const charging = snap.boss.attackCharge > 0.12;
+    for (const target of bundle.emissiveTargets) {
+      if (hitFlashing) {
+        target.mat.emissive.set('#ffffff');
+        target.mat.emissiveIntensity = 1.2;
+      } else if (charging) {
+        target.mat.emissive.set('#ff4500');
+        target.mat.emissiveIntensity = target.baseIntensity + snap.boss.attackCharge * 1.1;
+      } else {
+        target.mat.emissive.copy(target.baseEmissive);
+        target.mat.emissiveIntensity = target.baseIntensity;
+      }
+    }
+
+    // 3D空間上の金色弱点ターゲットリング
+    if (snap.boss.weakPoint) {
+      this.bossWeakPointGroup.visible = true;
+      this.bossWeakPointGroup.position.set(
+        snap.boss.weakPoint.x,
+        0.16,
+        snap.boss.weakPoint.z
+      );
+      this.bossWeakPointGroup.rotation.y = snap.time * 3.2;
+      const wpScale = 1.0 + Math.sin(snap.time * 10) * 0.08;
+      this.bossWeakPointGroup.scale.setScalar(wpScale);
+      const innerScale = Math.max(0.15, snap.boss.weakPoint.progress);
+      this.bossWeakPointInner.scale.setScalar(innerScale);
+    } else {
+      this.bossWeakPointGroup.visible = false;
+    }
+  }
+
+  private updateParticles(dt: number, snap: FrameSnapshot): void {
+    const density = this.quality === 'low' ? 0.5 : this.quality === 'high' ? 1.25 : 1.0;
+    for (const burst of snap.particleBursts) {
+      const targetCount = Math.max(1, Math.round(burst.count * density));
+      let spawned = 0;
+      for (const p of this.particles) {
+        if (p.active) continue;
+        p.active = true;
+        p.x = burst.x;
+        p.y = burst.y;
+        p.z = burst.z;
+        const a = Math.random() * Math.PI * 2;
+        const up = 0.35 + Math.random() * 0.85;
+        p.vx = Math.cos(a) * burst.speed * (0.4 + Math.random() * 0.7);
+        p.vy = up * burst.speed;
+        p.vz = Math.sin(a) * burst.speed * (0.4 + Math.random() * 0.7);
+        p.life = 0;
+        p.maxLife = 0.32 + Math.random() * 0.2;
+        p.color.set(burst.color);
+        p.size = 0.75 + Math.random() * 0.85;
+        spawned++;
+        if (spawned >= targetCount) break;
+      }
+    }
+
+    let visibleCount = 0;
+    for (const p of this.particles) {
+      if (!p.active) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        continue;
+      }
+      p.vy -= 18 * dt;
+      p.x += p.vx * dt;
+      p.y = Math.max(0.05, p.y + p.vy * dt);
+      p.z += p.vz * dt;
+
+      const fade = 1 - p.life / p.maxLife;
+      this.dummy.position.set(p.x, p.y, p.z);
+      this.dummy.rotation.set(p.life * 8, p.life * 6, 0);
+      this.dummy.scale.setScalar(p.size * fade);
+      this.dummy.updateMatrix();
+      this.particleInstanced.setMatrixAt(visibleCount, this.dummy.matrix);
+      this.particleInstanced.setColorAt(visibleCount, p.color);
+      visibleCount++;
+    }
+
+    this.particleInstanced.count = visibleCount;
+    this.particleInstanced.instanceMatrix.needsUpdate = true;
+    if (this.particleInstanced.instanceColor) {
+      this.particleInstanced.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private updateShockwavesAndCrosses(dt: number, snap: FrameSnapshot): void {
+    for (const ev of snap.shockwaveEvents) {
+      const slot = this.shockwaves.find((s) => !s.active);
+      if (!slot) break;
+      slot.active = true;
+      slot.life = 0;
+      slot.maxRadius = ev.maxRadius;
+      slot.mat.color.set(ev.color);
+      slot.mesh.position.set(ev.x, 0.08, ev.z);
+      slot.mesh.scale.setScalar(0.2);
+      slot.mesh.visible = true;
+    }
+
+    for (const s of this.shockwaves) {
+      if (!s.active) continue;
+      s.life += dt;
+      if (s.life >= s.maxLife) {
+        s.active = false;
+        s.mesh.visible = false;
+        continue;
+      }
+      const t = s.life / s.maxLife;
+      const radius = 0.25 + (s.maxRadius - 0.25) * (1 - (1 - t) * (1 - t));
+      s.mesh.scale.setScalar(radius);
+      s.mat.opacity = 0.85 * (1 - t);
+    }
+
+    for (const hc of snap.hitCrossEvents) {
+      const slot = this.hitCrosses.find((c) => !c.active);
+      if (!slot) break;
+      slot.active = true;
+      slot.life = 0;
+      slot.mat.color.set(hc.color);
+      slot.group.position.set(hc.x, hc.y, hc.z + 0.35);
+      slot.group.rotation.z = Math.random() * Math.PI;
+      slot.group.scale.setScalar(0.95);
+      slot.group.visible = true;
+    }
+
+    for (const c of this.hitCrosses) {
+      if (!c.active) continue;
+      c.life += dt;
+      if (c.life >= c.maxLife) {
+        c.active = false;
+        c.group.visible = false;
+        continue;
+      }
+      const t = c.life / c.maxLife;
+      c.group.scale.setScalar(0.95 + t * 0.55);
+      c.mat.opacity = 1 - t;
+    }
+  }
+
+  dispose(): void {
+    this.textures.dispose();
+    this.renderer.dispose();
+  }
+}

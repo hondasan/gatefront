@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a1633" />
+      <stop offset="55%" stop-color="#0f2147" />
+      <stop offset="100%" stop-color="#050b18" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047" />
+      <stop offset="50%" stop-color="#facc15" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+    <linearGradient id="helmetGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#3b82f6" />
+      <stop offset="55%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#1e3a8a" />
+    </linearGradient>
+    <linearGradient id="visorGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#a5f3fc" />
+      <stop offset="50%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <linearGradient id="scarfGrad" x1="0%" y1="0%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#f87171" />
+      <stop offset="45%" stop-color="#ef4444" />
+      <stop offset="100%" stop-color="#991b1b" />
+    </linearGradient>
+  </defs>
+
+  <!-- 角丸装甲ベース -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bgGrad)" />
+
+  <!-- ゲートアーチ背景グロー -->
+  <path
+    d="M84 428 L84 156 L156 84 L356 84 L428 156 L428 428"
+    fill="none"
+    stroke="#38bdf8"
+    stroke-width="14"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    opacity="0.28"
+  />
+
+  <!-- 外周八角形ゴールドトリム枠 -->
+  <polygon
+    points="146,42 366,42 470,146 470,366 366,470 146,470 42,366 42,146"
+    fill="none"
+    stroke="url(#goldGrad)"
+    stroke-width="20"
+    stroke-linejoin="round"
+  />
+
+  <!-- ゲート左右支柱シアンアクセント -->
+  <rect x="64" y="168" width="16" height="176" rx="8" fill="#38bdf8" opacity="0.85" />
+  <rect x="432" y="168" width="16" height="176" rx="8" fill="#38bdf8" opacity="0.85" />
+
+  <!-- 首元からなびく深紅マフラー -->
+  <path
+    d="M174 344 C132 346, 94 378, 72 414 C104 426, 152 418, 198 386 Z"
+    fill="url(#scarfGrad)"
+    stroke="#7f1d1d"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M168 336 L344 336 L332 384 C290 398, 222 398, 180 384 Z"
+    fill="url(#scarfGrad)"
+    stroke="#7f1d1d"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+
+  <!-- 両サイド・丸イヤーポッド -->
+  <circle cx="116" cy="252" r="46" fill="#1e3a8a" stroke="url(#goldGrad)" stroke-width="14" />
+  <circle cx="116" cy="252" r="18" fill="#38bdf8" />
+  <circle cx="396" cy="252" r="46" fill="#1e3a8a" stroke="url(#goldGrad)" stroke-width="14" />
+  <circle cx="396" cy="252" r="18" fill="#38bdf8" />
+
+  <!-- コバルトブルー隊長ヘルメット本体 -->
+  <path
+    d="M132 230 C132 138, 186 96, 256 96 C326 96, 380 138, 380 230 L372 316 C372 344, 336 364, 256 364 C176 364, 140 344, 140 316 Z"
+    fill="url(#helmetGrad)"
+    stroke="#0f172a"
+    stroke-width="10"
+    stroke-linejoin="round"
+  />
+
+  <!-- ヘルメット上面ハイライト -->
+  <path
+    d="M166 154 C194 124, 226 116, 256 116 C286 116, 318 124, 346 154"
+    fill="none"
+    stroke="#93c5fd"
+    stroke-width="10"
+    stroke-linecap="round"
+    opacity="0.6"
+  />
+
+  <!-- 頭頂部の2本ゴールドライン -->
+  <rect x="206" y="96" width="28" height="96" rx="10" fill="url(#goldGrad)" stroke="#0f172a" stroke-width="4" />
+  <rect x="278" y="96" width="28" height="96" rx="10" fill="url(#goldGrad)" stroke="#0f172a" stroke-width="4" />
+
+  <!-- ダークフェイスマスク開口部 -->
+  <path
+    d="M158 214 L354 214 L340 306 L256 334 L172 306 Z"
+    fill="#0b1222"
+    stroke="#1e293b"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+
+  <!-- 発光シアン V字バイザー -->
+  <polygon
+    points="174,228 256,264 338,228 326,286 256,312 186,286"
+    fill="url(#visorGrad)"
+    stroke="#e0f2fe"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+  <!-- バイザー中央コアハイライト -->
+  <polygon
+    points="204,244 256,268 308,244 256,286"
+    fill="#e0f2fe"
+    opacity="0.85"
+  />
+
+  <!-- 下部顎ガードのゴールドアクセント -->
+  <polygon
+    points="224,332 288,332 276,358 236,358"
+    fill="url(#goldGrad)"
+    stroke="#0f172a"
+    stroke-width="4"
+  />
+</svg>

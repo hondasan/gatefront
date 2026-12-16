@@ -1,0 +1,186 @@
+import { UPGRADE_CARD_POOL } from '../data/cards';
+import { EQUIPMENT_MAP } from '../data/equipment';
+import { evaluateActiveSynergies, SYNERGY_MAP } from '../data/synergies';
+import type {
+  EquipmentCategory,
+  SynergyDef,
+  UpgradeCardDef,
+} from '../data/types';
+import { SeededRandom } from '../engine/Random';
+
+export interface UpgradeState {
+  equipmentLevels: Record<string, number>;
+  primaryWeaponIds: string[];
+  bulletTypeIds: string[];
+  subweaponIds: string[];
+  armorTypeIds: string[];
+  summonIds: string[];
+  soldierTypeId: string;
+  growthPoints: number;
+  totalGrowthPoints: number;
+  chestCount: number;
+  activeSynergies: string[];
+  aceChips: string[];
+}
+
+export class UpgradeSystem {
+  state: UpgradeState;
+  private newlyUnlockedIds: string[] = [];
+
+  constructor(initial?: Partial<UpgradeState>) {
+    this.state = {
+      equipmentLevels: { primary_blue_falcon: 1, ...(initial?.equipmentLevels ?? {}) },
+      primaryWeaponIds: initial?.primaryWeaponIds
+        ? [...initial.primaryWeaponIds]
+        : ['primary_blue_falcon'],
+      bulletTypeIds: initial?.bulletTypeIds ? [...initial.bulletTypeIds] : [],
+      subweaponIds: initial?.subweaponIds ? [...initial.subweaponIds] : [],
+      armorTypeIds: initial?.armorTypeIds ? [...initial.armorTypeIds] : [],
+      summonIds: initial?.summonIds ? [...initial.summonIds] : [],
+      soldierTypeId: initial?.soldierTypeId ?? 'soldier_assault',
+      growthPoints: initial?.growthPoints ?? 0,
+      totalGrowthPoints: initial?.totalGrowthPoints ?? 0,
+      chestCount: initial?.chestCount ?? 0,
+      activeSynergies: initial?.activeSynergies ? [...initial.activeSynergies] : [],
+      aceChips: initial?.aceChips ? [...initial.aceChips] : [],
+    };
+    this.recomputeSynergies();
+  }
+
+  grantGrowthPoints(amount: number): void {
+    if (amount <= 0) return;
+    this.state.growthPoints += amount;
+    this.state.totalGrowthPoints += amount;
+  }
+
+  grantEquipment(equipmentId: string): {
+    newLevel: number;
+    isDuplicate: boolean;
+    newlyActivatedSynergies: SynergyDef[];
+  } {
+    const def = EQUIPMENT_MAP[equipmentId];
+    if (!def) {
+      return { newLevel: 1, isDuplicate: false, newlyActivatedSynergies: [] };
+    }
+
+    const prevLevel = this.state.equipmentLevels[equipmentId] ?? 0;
+    const nextLevel = prevLevel + 1;
+    this.state.equipmentLevels[equipmentId] = nextLevel;
+    this.newlyUnlockedIds.push(equipmentId);
+
+    if (def.category === 'primary' && !this.state.primaryWeaponIds.includes(equipmentId)) {
+      this.state.primaryWeaponIds.push(equipmentId);
+    } else if (def.category === 'bullet' && !this.state.bulletTypeIds.includes(equipmentId)) {
+      this.state.bulletTypeIds.push(equipmentId);
+    } else if (def.category === 'subweapon' && !this.state.subweaponIds.includes(equipmentId)) {
+      this.state.subweaponIds.push(equipmentId);
+    } else if (def.category === 'armor' && !this.state.armorTypeIds.includes(equipmentId)) {
+      this.state.armorTypeIds.push(equipmentId);
+    } else if (def.category === 'summon' && !this.state.summonIds.includes(equipmentId)) {
+      this.state.summonIds.push(equipmentId);
+    } else if (def.category === 'soldier') {
+      this.state.soldierTypeId = equipmentId;
+    }
+
+    const newlyActivatedSynergies = this.recomputeSynergies();
+    return {
+      newLevel: nextLevel,
+      isDuplicate: prevLevel > 0,
+      newlyActivatedSynergies,
+    };
+  }
+
+  getCategoryLevels(): Record<EquipmentCategory, number> {
+    const totals: Record<EquipmentCategory, number> = {
+      primary: 0,
+      soldier: 0,
+      bullet: 0,
+      subweapon: 0,
+      armor: 0,
+      summon: 0,
+    };
+    for (const [id, lv] of Object.entries(this.state.equipmentLevels)) {
+      const def = EQUIPMENT_MAP[id];
+      if (def) {
+        totals[def.category] += lv;
+      }
+    }
+    return totals;
+  }
+
+  getPrimaryMaxLevel(): number {
+    let max = 1;
+    for (const id of this.state.primaryWeaponIds) {
+      max = Math.max(max, this.state.equipmentLevels[id] ?? 1);
+    }
+    return max;
+  }
+
+  recomputeSynergies(): SynergyDef[] {
+    const catLevels = this.getCategoryLevels();
+    const matched = evaluateActiveSynergies(catLevels);
+    const newly: SynergyDef[] = [];
+    for (const syn of matched) {
+      if (!this.state.activeSynergies.includes(syn.id)) {
+        this.state.activeSynergies.push(syn.id);
+        newly.push(syn);
+      }
+    }
+    return newly;
+  }
+
+  getActiveSynergyDefs(): SynergyDef[] {
+    return this.state.activeSynergies
+      .map((id) => SYNERGY_MAP[id])
+      .filter((s): s is SynergyDef => Boolean(s));
+  }
+
+  consumeNewlyUnlockedIds(): string[] {
+    const items = [...this.newlyUnlockedIds];
+    this.newlyUnlockedIds = [];
+    return items;
+  }
+
+  drawChestChoices(rng: SeededRandom, currentScore: number): UpgradeCardDef[] {
+    const nextChestNumber = this.state.chestCount + 1;
+    const eligible = UPGRADE_CARD_POOL.filter((card) => {
+      if (
+        card.minGrowthPoints !== undefined &&
+        this.state.totalGrowthPoints < card.minGrowthPoints
+      ) {
+        return false;
+      }
+      if (card.minChestCount !== undefined && nextChestNumber < card.minChestCount) {
+        return false;
+      }
+      if (card.minScore !== undefined && currentScore < card.minScore) {
+        return false;
+      }
+      if (
+        card.effect.aceEffectTag &&
+        this.state.aceChips.includes(card.effect.aceEffectTag)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const pool = [...eligible];
+    const picked: UpgradeCardDef[] = [];
+    // 自主進化や王牌チップが解禁されている場合は1枚目に優先出現しやすくする
+    const special = pool.filter((c) => c.category === 'evolution' || c.category === 'ace');
+    if (special.length > 0 && rng.next() < 0.72) {
+      const choice = rng.pick(special);
+      picked.push(choice);
+      const idx = pool.findIndex((c) => c.id === choice.id);
+      if (idx >= 0) pool.splice(idx, 1);
+    }
+
+    while (picked.length < 3 && pool.length > 0) {
+      const idx = Math.floor(rng.next() * pool.length);
+      picked.push(pool[idx]);
+      pool.splice(idx, 1);
+    }
+    return picked;
+  }
+}

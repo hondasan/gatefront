@@ -1,0 +1,472 @@
+import { describe, expect, it } from 'vitest';
+import { EQUIPMENT_LIST } from '../data/equipment';
+import { SeededRandom } from '../engine/Random';
+import { BossSystem } from '../systems/BossSystem';
+import { CombatSystem } from '../systems/CombatSystem';
+import { DodgeSystem } from '../systems/DodgeSystem';
+import { EncounterSystem } from '../systems/EncounterSystem';
+import { GateSystem } from '../systems/GateSystem';
+import { UpgradeSystem } from '../systems/UpgradeSystem';
+
+describe('GateSystem & CombatSystem', () => {
+  it('全6カテゴリ42種の装備マスタが登録され重複強化と異種融合が機能する', () => {
+    expect(EQUIPMENT_LIST).toHaveLength(42);
+
+    const upgrades = new UpgradeSystem();
+    const first = upgrades.grantEquipment('primary_blue_falcon');
+    expect(first.isDuplicate).toBe(true);
+    expect(first.newLevel).toBe(2);
+
+    const second = upgrades.grantEquipment('primary_star_rail');
+    expect(second.isDuplicate).toBe(false);
+    expect(upgrades.state.primaryWeaponIds).toEqual([
+      'primary_blue_falcon',
+      'primary_star_rail',
+    ]);
+
+    const combat = new CombatSystem();
+    const stats = combat.computeStats({
+      baseDamagePct: 100,
+      bonusDamagePct: 0,
+      bonusFireRatePct: 0,
+      baseBullets: 1,
+      bonusBullets: 0,
+      bonusRange: 0,
+      overdriveActive: false,
+      upgrades,
+    });
+    expect(stats.damagePct).toBeGreaterThan(100);
+  });
+
+  it('赤門に射撃を当て続けるとプラスゲートへ逆転（赤門逆転）する', () => {
+    const gateSystem = new GateSystem();
+    const redGate = gateSystem.createCustomGate({
+      x: -2.35,
+      z: -10,
+      visualType: 'red',
+      effectKind: 'soldiers',
+      value: -3,
+      isNegative: true,
+      invertHp: 30,
+    });
+
+    expect(redGate.isNegative).toBe(true);
+    expect(gateSystem.applyBulletHitToGate(redGate, 15, 1)).toBe(false);
+    expect(redGate.invertProgress).toBeCloseTo(0.5);
+
+    const inverted = gateSystem.applyBulletHitToGate(redGate, 18, 1);
+    expect(inverted).toBe(true);
+    expect(redGate.hitFlash).toBe(1.0);
+    expect(redGate.inverted).toBe(true);
+    expect(redGate.isNegative).toBe(false);
+    expect(redGate.value).toBe(3);
+
+    const preview = gateSystem.getUpcomingGatePreview(-2.35, {
+      soldiersCount: 2,
+      maxHp: 100,
+      damagePct: 100,
+      fireRatePct: 100,
+      bulletsPerShot: 1,
+      rangeValue: 18,
+    });
+    expect(preview).not.toBeNull();
+    expect(preview?.before).toBe('2');
+    expect(preview?.after).toBe('5 人');
+
+    const outcomes = gateSystem.advanceAndCheckPass(20, 0.6, -2.35, {
+      isSolo: false,
+      primaryMaxLevel: 1,
+    });
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0].positive).toBe(true);
+    expect(outcomes[0].soldiersDelta).toBe(3);
+    expect(outcomes[0].growthPointEarned).toBe(1);
+  });
+
+  it('兵士は最大24名まで増員され12人編成ごとにランクアップする', () => {
+    const combat = new CombatSystem();
+    expect(combat.getSoldierRank().label).toBe('ソロ作戦');
+
+    combat.addSoldiers(10);
+    expect(combat.soldiersCount).toBe(10);
+    expect(combat.getSoldierRank().rank).toBe(0);
+
+    combat.addSoldiers(5);
+    expect(combat.soldiersCount).toBe(15);
+    expect(combat.getSoldierRank().rank).toBe(1);
+    expect(combat.getSoldierRank().label).toBe('スカウト Lv1');
+
+    combat.addSoldiers(20);
+    expect(combat.soldiersCount).toBe(24);
+    expect(combat.getSoldierRank().rank).toBe(2);
+    expect(combat.getSoldierRank().label).toBe('ヴァンガード Lv2');
+  });
+
+  it('独行（兵士0名）かつ主武器Lv5以上で6回ごと・Lv8以上で4回ごとに装甲が回復し、単発被ダメ上限が80%に抑えられる', () => {
+    const gateSystem = new GateSystem();
+
+    for (let i = 0; i < 6; i++) {
+      gateSystem.createCustomGate({
+        x: 0,
+        z: -0.5,
+        visualType: 'green',
+        effectKind: 'damage',
+        value: 10,
+      });
+      const out = gateSystem.advanceAndCheckPass(10, 0.1, 0, {
+        isSolo: true,
+        primaryMaxLevel: 5,
+      });
+      expect(out[0].armorRecoveredFromSolo).toBe(i === 5);
+    }
+
+    gateSystem.reset(0);
+    for (let i = 0; i < 4; i++) {
+      gateSystem.createCustomGate({
+        x: 0,
+        z: -0.5,
+        visualType: 'green',
+        effectKind: 'damage',
+        value: 10,
+      });
+      const out = gateSystem.advanceAndCheckPass(10, 0.1, 0, {
+        isSolo: true,
+        primaryMaxLevel: 8,
+      });
+      expect(out[0].armorRecoveredFromSolo).toBe(i === 3);
+    }
+
+    const dodge = new DodgeSystem();
+    const hit = dodge.applyIncomingHit({
+      rawDamage: 200,
+      armorPiercing: true,
+      isUltimate: false,
+      armor: 0,
+      damageReduceRatio: 0,
+      isSolo: true,
+      maxHp: 100,
+    });
+    expect(hit.hpDamage).toBe(80);
+  });
+
+  it('CombatSystem が弾丸と敵のヒット判定・撃破・コンボ加算を処理する', () => {
+    const combat = new CombatSystem();
+    const upgrades = new UpgradeSystem();
+    const gates = new GateSystem();
+    const encounters = new EncounterSystem();
+    const boss = new BossSystem();
+    const rng = new SeededRandom(42);
+
+    encounters.spawnEnemy({
+      kind: 'robot',
+      x: 0,
+      z: -5,
+      maxHp: 10,
+      vz: 0,
+      scoreValue: 100,
+    });
+
+    const stats = combat.computeStats({
+      baseDamagePct: 100,
+      bonusDamagePct: 0,
+      bonusFireRatePct: 0,
+      baseBullets: 1,
+      bonusBullets: 0,
+      bonusRange: 0,
+      overdriveActive: false,
+      upgrades,
+    });
+
+    let killed = 0;
+    for (let i = 0; i < 30; i++) {
+      const res = combat.update(
+        1 / 60,
+        0,
+        stats,
+        upgrades,
+        gates,
+        encounters,
+        boss,
+        1,
+        rng
+      );
+      killed += res.kills.length;
+    }
+
+    expect(killed).toBe(1);
+    expect(combat.combo).toBe(1);
+  });
+
+  it('4フェーズ約70〜84m間隔で多彩なゲートと護衛・両赤ゲートが展開される', () => {
+    const rng = new SeededRandom(12345);
+    const gates = new GateSystem();
+    let sawDualRed = false;
+    let sawGuards = false;
+    const seenEffects = new Set<string>();
+
+    for (let step = 0; step < 30; step++) {
+      gates.updateSpawn(26, 3, rng);
+      const guards = gates.consumePendingGuards();
+      if (guards.length > 0) sawGuards = true;
+      if (gates.gates.length >= 2) {
+        const recent = gates.gates.slice(-2);
+        if (recent.every((g) => g.visualType === 'red')) sawDualRed = true;
+        for (const g of recent) seenEffects.add(g.effectKind);
+      }
+      gates.advanceAndCheckPass(12, 1.5, 99, { isSolo: true, primaryMaxLevel: 1 });
+    }
+
+    expect(sawDualRed).toBe(true);
+    expect(sawGuards).toBe(true);
+    expect(seenEffects.size).toBeGreaterThanOrEqual(4);
+  });
+
+  it('カウントアップ赤ゲートは射撃で -4→-3→-2→-1→+1→+2 と上昇反転し、負ステータス下限が機能する', () => {
+    const gates = new GateSystem();
+    const g = gates.createCustomGate({
+      x: -2.35,
+      z: -12,
+      visualType: 'red',
+      effectKind: 'soldiers',
+      value: -4,
+      isNegative: true,
+      countUpMode: true,
+      stepValue: 1,
+      stepDamageCost: 20,
+      maxInvertedValue: 2,
+    });
+
+    for (let i = 0; i < 3; i++) {
+      expect(gates.applyBulletHitToGate(g, 20, 1)).toBe(false);
+    }
+    expect(g.value).toBe(-1);
+    expect(g.isNegative).toBe(true);
+
+    // -1 から +1 へ反転
+    expect(gates.applyBulletHitToGate(g, 20, 1)).toBe(true);
+    expect(g.value).toBe(1);
+    expect(g.isNegative).toBe(false);
+    expect(g.inverted).toBe(true);
+
+    // 反転後も上限 +2 まで射撃で増加可能
+    expect(gates.applyBulletHitToGate(g, 20, 1)).toBe(false);
+    expect(g.value).toBe(2);
+
+    // 極端なマイナスデバフ時の下限保証
+    const combat = new CombatSystem();
+    const upgrades = new UpgradeSystem();
+    const floored = combat.computeStats({
+      baseDamagePct: 100,
+      bonusDamagePct: -90,
+      bonusFireRatePct: -90,
+      baseBullets: 1,
+      bonusBullets: 0,
+      bonusRange: 0,
+      overdriveActive: false,
+      upgrades,
+    });
+    expect(floored.damagePct).toBeGreaterThanOrEqual(40);
+    expect(floored.fireRatePct).toBeGreaterThanOrEqual(45);
+  });
+
+  it('道中の敵（戦車・メカ・精鋭等）は一定間隔で敵攻撃イベントを発射する', () => {
+    const enc = new EncounterSystem();
+    enc.spawnEnemy({
+      kind: 'tank',
+      x: 1.5,
+      z: -16,
+      maxHp: 120,
+      vz: 1.5,
+      scoreValue: 180,
+      attackCooldown: 0.2,
+    });
+
+    let attackCount = 0;
+    for (let i = 0; i < 30; i++) {
+      const out = enc.update(0.05, -1.0, 2, 8);
+      attackCount += out.enemyAttacks.length;
+    }
+
+    expect(attackCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it('オートエイムが±45°以内の敵・正面赤ゲート・ボスへ自動照準する', () => {
+    const rng = new SeededRandom(7);
+    const combat = new CombatSystem();
+    const upgrades = new UpgradeSystem();
+    const gates = new GateSystem();
+    const encounters = new EncounterSystem();
+    const boss = new BossSystem();
+    const stats = combat.computeStats({
+      baseDamagePct: 100,
+      bonusDamagePct: 0,
+      bonusFireRatePct: 0,
+      baseBullets: 1,
+      bonusBullets: 0,
+      bonusRange: 0,
+      overdriveActive: false,
+      upgrades,
+    });
+
+    // 1. 斜め前方の敵へのオートエイム
+    encounters.spawnEnemy({
+      kind: 'robot',
+      x: 3.2,
+      z: -10,
+      maxHp: 200,
+      vz: 0,
+    });
+    combat.update(0.05, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+    expect(combat.lastAimYaw).toBeGreaterThan(0.15);
+    expect(combat.bullets.some((b) => b.vx > 2)).toBe(true);
+
+    // 2. 正面レーンに射撃可能赤ゲートがある場合はゲートを優先
+    gates.createCustomGate({
+      x: -0.2,
+      z: -14,
+      visualType: 'red',
+      effectKind: 'damage',
+      value: -10,
+      isNegative: true,
+      invertHp: 60,
+    });
+    combat.update(0.25, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+    expect(Math.abs(combat.lastAimYaw)).toBeLessThan(0.15);
+
+    // 3. ボス戦で横へ移動したボスへ追従
+    gates.reset();
+    encounters.reset();
+    const activeBoss = boss.spawnBoss(0, 1);
+    activeBoss.x = -3.8;
+    activeBoss.z = -18;
+    combat.update(0.25, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+    expect(combat.lastAimYaw).toBeLessThan(-0.05);
+  });
+
+  it('新主武器6種の固有特性（ブーメラン・螺旋・広幅ショックウェーブ・火炎燃焼・強追尾ミサイル・スナイパー）が機能する', () => {
+    const rng = new SeededRandom(99);
+    const makeStats = (primaryId: string) => {
+      const upgrades = new UpgradeSystem();
+      upgrades.state.primaryWeaponIds = [primaryId];
+      upgrades.state.equipmentLevels[primaryId] = 1;
+      const combat = new CombatSystem();
+      const stats = combat.computeStats({
+        baseDamagePct: 100,
+        bonusDamagePct: 0,
+        bonusFireRatePct: 0,
+        baseBullets: 1,
+        bonusBullets: 0,
+        bonusRange: 0,
+        overdriveActive: false,
+        upgrades,
+      });
+      return { combat, upgrades, stats };
+    };
+
+    // ブーメラン：途中で折り返す
+    {
+      const { combat, upgrades, stats } = makeStats('primary_boomerang_blade');
+      const gates = new GateSystem();
+      const encounters = new EncounterSystem();
+      const boss = new BossSystem();
+      let sawReturn = false;
+      for (let i = 0; i < 45; i++) {
+        combat.update(1 / 30, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+        if (combat.bullets.some((b) => b.boomerangReturned)) {
+          sawReturn = true;
+          break;
+        }
+      }
+      expect(sawReturn).toBe(true);
+    }
+
+    // 螺旋ツインレーザー：helixAmp により左右へ蛇行
+    {
+      const { combat, upgrades, stats } = makeStats('primary_helix_laser');
+      const gates = new GateSystem();
+      const encounters = new EncounterSystem();
+      const boss = new BossSystem();
+      combat.update(0.05, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+      const firstXs = combat.bullets.map((b) => b.x);
+      combat.update(0.05, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+      const moved = combat.bullets.some((b, idx) => Math.abs(b.x - (firstXs[idx] ?? 0)) > 0.05);
+      expect(moved).toBe(true);
+    }
+
+    // 広幅ショックウェーブ：横ズレした敵にも当たり widthScale が反映される
+    {
+      const { combat, upgrades, stats } = makeStats('primary_sonic_wave');
+      const gates = new GateSystem();
+      const encounters = new EncounterSystem();
+      const boss = new BossSystem();
+      const enemy = encounters.spawnEnemy({
+        kind: 'robot',
+        x: 1.6,
+        z: -8,
+        maxHp: 80,
+        vz: 0,
+      });
+      combat.update(0.05, 0.3, stats, upgrades, gates, encounters, boss, 1, rng);
+      expect(combat.getBulletSnapshots().some((s) => (s.widthScale ?? 1) > 1.5)).toBe(true);
+      for (let i = 0; i < 20; i++) {
+        combat.update(1 / 30, 0.3, stats, upgrades, gates, encounters, boss, 1, rng);
+      }
+      expect(enemy.hp).toBeLessThan(80);
+    }
+
+    // 火炎放射：燃焼DOT付与
+    {
+      const { combat, upgrades, stats } = makeStats('primary_plasma_flamer');
+      const gates = new GateSystem();
+      const encounters = new EncounterSystem();
+      const boss = new BossSystem();
+      const enemy = encounters.spawnEnemy({
+        kind: 'tank',
+        x: 0,
+        z: -7,
+        maxHp: 300,
+        vz: 0,
+      });
+      for (let i = 0; i < 20; i++) {
+        combat.update(1 / 30, 0, stats, upgrades, gates, encounters, boss, 1, rng);
+      }
+      expect(enemy.burnTimer).toBeGreaterThan(0);
+      expect(enemy.burnDps).toBeGreaterThanOrEqual(22);
+    }
+
+    // 強追尾ミサイル＆スナイパー：誘導と高会心率反映
+    {
+      const missile = makeStats('primary_homing_missile');
+      const gates = new GateSystem();
+      const encounters = new EncounterSystem();
+      const boss = new BossSystem();
+      encounters.spawnEnemy({ kind: 'drone', x: 3.0, z: -18, maxHp: 120, vz: 0 });
+      for (let i = 0; i < 8; i++) {
+        missile.combat.update(1 / 30, 0, missile.stats, missile.upgrades, gates, encounters, boss, 1, rng);
+      }
+      expect(missile.combat.bullets.some((b) => b.homing && b.vx > 0.5)).toBe(true);
+
+      const sniper = makeStats('primary_hyper_sniper');
+      expect(sniper.stats.critChance).toBeGreaterThanOrEqual(0.35);
+    }
+  });
+
+  it('序盤1〜2回目ゲートで未所持主武器が確定出現し、Tier1でエリート戦車・メカが出ない', () => {
+    const rng = new SeededRandom(321);
+    const gates = new GateSystem();
+    gates.spawnPair(1, rng, -66, ['primary_blue_falcon']);
+    gates.spawnPair(1, rng, -90, ['primary_blue_falcon']);
+    expect(
+      gates.gates.some(
+        (g) => g.effectKind === 'equip_primary' && g.equipmentId?.startsWith('primary_')
+      )
+    ).toBe(true);
+
+    const enc = new EncounterSystem();
+    for (let i = 0; i < 80; i++) {
+      enc.update(0.2, 0, 1, 8);
+    }
+    const hasHeavyElite = enc.enemies.some((e) => e.isElite || e.kind === 'tank' || e.kind === 'mech');
+    expect(hasHeavyElite).toBe(false);
+  });
+});
