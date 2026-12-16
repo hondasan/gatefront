@@ -1,6 +1,8 @@
 import { getBaseUpgradeValue } from '../data/baseUpgrades';
 import { getCardRerollCost } from '../data/cards';
 import { EQUIPMENT_MAP } from '../data/equipment';
+import { MUTATOR_MAP, pickRandomMutator } from '../data/mutators';
+import { ROGUE_SKILL_LIST, ROGUE_SKILL_MAP } from '../data/rogueSkills';
 import { getStageForDistance } from '../data/stages';
 import type {
   ActiveRunSnapshot,
@@ -10,8 +12,11 @@ import type {
   HitCrossEvent,
   HudState,
   ImpactPillarEvent,
+  LightningArcEvent,
   ParticleBurstEvent,
+  RogueSkillId,
   ShockwaveEvent,
+  StageMutatorDef,
   UpgradeCardDef,
 } from '../data/types';
 import {
@@ -109,11 +114,14 @@ export class GameEngine {
   private pendingHitCrosses: HitCrossEvent[] = [];
   private pendingFloatingTexts: FloatingTextEvent[] = [];
   private pendingImpactPillars: ImpactPillarEvent[] = [];
+  private pendingLightningArcs: LightningArcEvent[] = [];
   private cameraShake = 0;
   private screenFlash: { tone: 'damage' | 'cyan' | 'gold'; ttl: number; maxTtl: number } | null = null;
   private gateStepCombo = 0;
   private feverGauge = 0;
   private feverTimer = 0;
+  private activeMutator: StageMutatorDef | null = null;
+  private lastStageIndex = 0;
   private scoreOrbs: Array<{
     x: number;
     y: number;
@@ -251,6 +259,7 @@ export class GameEngine {
     this.enemyProjectiles = [];
     this.pendingFloatingTexts = [];
     this.pendingImpactPillars = [];
+    this.pendingLightningArcs = [];
     this.cameraShake = 0;
     this.screenFlash = null;
     this.shootRecoilTimer = 0;
@@ -264,28 +273,75 @@ export class GameEngine {
     this.audio.setFeverMode(false);
     this.runSummary = null;
     this.lastCaptainEvoTier = 0;
+    this.lastStageIndex = 0;
+    this.activeMutator = pickRandomMutator(this.rng);
     this.upgradeSystem = new UpgradeSystem();
     this.input.reset();
 
     // 初期の視覚的ワクワク感のために前方へ最初のゲートペアを配置
-    this.gateSystem.spawnPair(1, this.rng, -50, this.upgradeSystem.state.primaryWeaponIds);
+    this.gateSystem.spawnPair(
+      1,
+      this.rng,
+      -50,
+      this.upgradeSystem.state.primaryWeaponIds,
+      this.activeMutator.mysteryRateMul ?? 1.0
+    );
 
     if (
       import.meta.env.DEV &&
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('qaBoss') === '1'
+      typeof window !== 'undefined'
     ) {
-      this.distance = 746;
-      this.combatSystem.addSoldiers(12);
-      this.bonusDamagePct += 180;
-      this.supportCharge = 100;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('qaBoss') === '1') {
+        this.distance = 746;
+        this.combatSystem.addSoldiers(12);
+        this.bonusDamagePct += 180;
+        this.supportCharge = 100;
+      }
+      if (params.get('qaShowcase') === '1') {
+        const evoParam = Number(params.get('qaEvo') ?? '3');
+        if (evoParam >= 3) {
+          this.upgradeSystem.grantGrowthPoints(10);
+        } else if (evoParam === 2) {
+          this.upgradeSystem.grantGrowthPoints(6);
+        } else if (evoParam === 1) {
+          this.upgradeSystem.grantGrowthPoints(3);
+        }
+        this.combatSystem.addSoldiers(10);
+        this.bonusDamagePct += 140;
+        this.upgradeSystem.grantRogueSkill('chain_lightning');
+        this.upgradeSystem.grantRogueSkill('chain_lightning');
+        this.upgradeSystem.grantRogueSkill('homing_missiles');
+        this.upgradeSystem.grantRogueSkill('homing_missiles');
+        this.upgradeSystem.grantRogueSkill('orbital_laser');
+        this.upgradeSystem.grantRogueSkill('split_ricochet');
+        this.gateSystem.gates = [
+          this.gateSystem.createMysteryGate(-2.35, -34, 1),
+          this.gateSystem.createRogueSkillGate(2.35, -34, 1, this.rng, 'orbital_laser'),
+        ];
+        this.encounterSystem.spawnGoldenDrone(1, this.rng);
+        for (const ox of [-3.4, -2.1, -0.8, 0.8, 2.1, 3.4]) {
+          this.encounterSystem.spawnEnemy({
+            kind: 'robot',
+            x: ox,
+            z: -28,
+            vz: 6.8,
+            maxHp: 60,
+          });
+        }
+      }
     }
 
     this.transitionTimer = 0;
     this.screenMode = 'transition';
     gameStore.setModal(null);
     this.audio.setBgmScene('battle');
-    this.showAlert('出撃!', 'info');
+    this.showAlert(
+      `変異: ${this.activeMutator.name}`,
+      'info',
+      this.activeMutator.shortEffect,
+      2
+    );
     this.emitHud();
   }
 
@@ -349,12 +405,14 @@ export class GameEngine {
       chestCount: snapshot.chestCount,
       activeSynergies: snapshot.activeSynergies,
       aceChips: snapshot.aceChips,
+      rogueSkills: snapshot.rogueSkills as Partial<Record<RogueSkillId, number>> | undefined,
     });
 
     this.input.reset();
     this.input.syncPlayerX(this.playerX);
     this.pendingFloatingTexts = [];
     this.pendingImpactPillars = [];
+    this.pendingLightningArcs = [];
     this.cameraShake = 0;
     this.screenFlash = null;
     this.shootRecoilTimer = 0;
@@ -367,7 +425,17 @@ export class GameEngine {
     this.orbStreakTimer = 0;
     this.audio.setFeverMode(false);
     this.lastCaptainEvoTier = this.getCaptainEvolutionTier();
-    this.gateSystem.spawnPair(this.tier, this.rng, -54, this.upgradeSystem.state.primaryWeaponIds);
+    this.lastStageIndex = snapshot.stageIndex;
+    this.activeMutator =
+      (snapshot.mutatorId ? MUTATOR_MAP[snapshot.mutatorId] : null) ??
+      pickRandomMutator(this.rng);
+    this.gateSystem.spawnPair(
+      this.tier,
+      this.rng,
+      -54,
+      this.upgradeSystem.state.primaryWeaponIds,
+      this.activeMutator.mysteryRateMul ?? 1.0
+    );
 
     this.screenMode = 'playing';
     gameStore.setModal(null);
@@ -407,6 +475,7 @@ export class GameEngine {
     this.enemyProjectiles = [];
     this.pendingFloatingTexts = [];
     this.pendingImpactPillars = [];
+    this.pendingLightningArcs = [];
     this.cameraShake = 0;
     this.screenFlash = null;
     this.shootRecoilTimer = 0;
@@ -420,6 +489,8 @@ export class GameEngine {
     this.audio.setFeverMode(false);
     this.runSummary = null;
     this.lastCaptainEvoTier = 0;
+    this.activeMutator = null;
+    this.lastStageIndex = 0;
     this.audio.setPaused(false);
     this.audio.setBgmScene('title');
     this.audio.playClick();
@@ -526,6 +597,10 @@ export class GameEngine {
     if (eff.aceEffectTag && !this.upgradeSystem.state.aceChips.includes(eff.aceEffectTag)) {
       this.upgradeSystem.state.aceChips.push(eff.aceEffectTag);
     }
+    if (eff.grantRogueSkillId) {
+      const skRes = this.upgradeSystem.grantRogueSkill(eff.grantRogueSkillId);
+      this.showAlert(`${skRes.name} Lv.${skRes.newLevel}`, 'gold', undefined, 2);
+    }
 
     this.upgradeSystem.state.chestCount += 1;
     this.gateSystem.queueBossRewardGates(3);
@@ -541,17 +616,18 @@ export class GameEngine {
   }
 
   private getCaptainEvolutionTier(): 0 | 1 | 2 | 3 {
-    const totalLv = Object.values(this.upgradeSystem.state.equipmentLevels).reduce(
+    const equipLv = Object.values(this.upgradeSystem.state.equipmentLevels).reduce(
       (sum, lv) => sum + lv,
       0
     );
+    const totalLv = equipLv + this.upgradeSystem.getTotalRogueSkillLevels();
     const gp = this.upgradeSystem.state.totalGrowthPoints;
     const armorCount = this.upgradeSystem.state.armorTypeIds.length;
     const primaryCount = this.upgradeSystem.state.primaryWeaponIds.length;
 
-    if (totalLv >= 10 || gp >= 12) return 3;
-    if (totalLv >= 6 || gp >= 7 || primaryCount >= 3) return 2;
-    if (totalLv >= 3 || gp >= 3 || armorCount >= 1 || primaryCount >= 2) return 1;
+    if (totalLv >= 10 || gp >= 9) return 3;
+    if (totalLv >= 6 || gp >= 5 || primaryCount >= 3) return 2;
+    if (totalLv >= 3 || gp >= 2 || armorCount >= 1 || primaryCount >= 2) return 1;
     return 0;
   }
 
@@ -565,6 +641,9 @@ export class GameEngine {
       bonusRange: this.bonusRange,
       overdriveActive: this.dodgeSystem.overdriveTimer > 0,
       feverActive: this.feverTimer > 0,
+      mutatorDamagePct: this.activeMutator?.damagePct ?? 0,
+      mutatorFireRatePct: this.activeMutator?.fireRatePct ?? 0,
+      mutatorCritBonus: this.activeMutator?.critBonus ?? 0,
       upgrades: this.upgradeSystem,
     });
   }
@@ -636,6 +715,8 @@ export class GameEngine {
     }
     const feverActive = this.feverTimer > 0;
     const feverScoreMul = feverActive ? 2 : 1;
+    const mutScoreMul = this.activeMutator?.scoreMul ?? 1.0;
+    const mutSupportMul = this.activeMutator?.supportChargeMul ?? 1.0;
     const stats = this.getCurrentStats();
     const moveSpeed = 13.2 * stats.moveSpeedMul;
 
@@ -649,6 +730,17 @@ export class GameEngine {
     if (!bossActive) {
       this.distance += distDelta;
       this.tier = 1 + Math.floor(this.distance / 250);
+      const curStage = getStageForDistance(this.distance).index;
+      if (curStage !== this.lastStageIndex) {
+        this.lastStageIndex = curStage;
+        this.activeMutator = pickRandomMutator(this.rng, this.activeMutator?.id);
+        this.showAlert(
+          `新変異: ${this.activeMutator.name}`,
+          'info',
+          this.activeMutator.shortEffect,
+          2
+        );
+      }
     }
 
     // 支援CD・自動空襲
@@ -668,7 +760,7 @@ export class GameEngine {
         );
         this.pendingBursts.push(...autoRes.bursts);
         for (const k of autoRes.kills) {
-          this.score += Math.round(k.score * this.bonusScoreMul);
+          this.score += Math.round(k.score * this.bonusScoreMul * mutScoreMul);
           this.defenseSystem.recordEnemyKill(k.side, k.isElite);
         }
       }
@@ -680,7 +772,8 @@ export class GameEngine {
         distDelta,
         this.tier,
         this.rng,
-        this.upgradeSystem.state.primaryWeaponIds
+        this.upgradeSystem.state.primaryWeaponIds,
+        this.activeMutator?.mysteryRateMul ?? 1.0
       );
       for (const g of this.gateSystem.consumePendingGuards()) {
         this.encounterSystem.spawnEnemy({
@@ -714,8 +807,19 @@ export class GameEngine {
     }
 
     // 敵・途中遭遇スポーン＆更新
-    this.encounterSystem.updateSpawning(dt, this.tier, bossActive, this.rng, this.distance);
-    const encOutcome = this.encounterSystem.update(dt, this.playerX, this.tier, scrollSpeed);
+    this.encounterSystem.updateSpawning(dt, this.tier, bossActive, this.rng, this.distance, {
+      enemySpeedMul: this.activeMutator?.enemySpeedMul ?? 1.0,
+      enemyHpMul: this.activeMutator?.enemyHpMul ?? 1.0,
+      eliteRateMul: this.activeMutator?.eliteRateMul ?? 1.0,
+      goldenDroneRateMul: this.activeMutator?.goldenDroneRateMul ?? 1.0,
+    });
+    const encOutcome = this.encounterSystem.update(
+      dt,
+      this.playerX,
+      this.tier,
+      scrollSpeed,
+      this.activeMutator?.enemySpeedMul ?? 1.0
+    );
 
     for (const leak of encOutcome.leakedEnemies) {
       const crisisNow = this.defenseSystem.addLeakPressure(
@@ -831,6 +935,9 @@ export class GameEngine {
     }
 
     // 戦闘・射撃更新
+    const curEvoTier = this.getCaptainEvolutionTier();
+    const effectiveInvertSpeedMul =
+      this.gateInvertSpeedMul + (this.activeMutator?.gateInvertSpeedMul ?? 0);
     const combatOutcome = this.combatSystem.update(
       dt,
       this.playerX,
@@ -839,20 +946,38 @@ export class GameEngine {
       this.gateSystem,
       this.encounterSystem,
       this.bossSystem,
-      this.gateInvertSpeedMul,
+      effectiveInvertSpeedMul,
       this.rng,
-      feverActive
+      feverActive,
+      { captainEvolutionTier: curEvoTier }
     );
     if (combatOutcome.mainWeaponFired) {
+      const muzzleMult = [1.0, 1.22, 1.45, 1.7][curEvoTier] ?? 1.0;
       this.shootRecoilTimer = 1.0;
       this.pendingBursts.push({
-        x: this.playerX + 0.36,
-        y: 0.88,
-        z: -1.05,
+        x: this.playerX + 0.36 * muzzleMult,
+        y: 0.88 * (0.72 + 0.28 * muzzleMult),
+        z: -1.05 * muzzleMult,
         color: '#fef08a',
         count: 2,
         speed: 5.5,
       });
+    }
+    if (combatOutcome.lightningTriggered) {
+      this.audio.playLightning();
+    }
+    if (combatOutcome.lightningArcs.length > 0) {
+      for (const arc of combatOutcome.lightningArcs) {
+        if (this.pendingLightningArcs.length >= 24) this.pendingLightningArcs.shift();
+        this.pendingLightningArcs.push(arc);
+      }
+    }
+    if (combatOutcome.missilesLaunched > 0) {
+      this.audio.playMissileSalvo();
+    }
+    if (combatOutcome.orbitalLaserFired) {
+      this.audio.playOrbitalLaser();
+      this.addCameraShake(0.32);
     }
     if (combatOutcome.shotsFired > 0) {
       this.muzzleFlashTimer = 0.08;
@@ -915,10 +1040,10 @@ export class GameEngine {
     }
 
     for (const k of combatOutcome.kills) {
-      this.score += Math.round(k.score * this.bonusScoreMul * feverScoreMul);
+      this.score += Math.round(k.score * this.bonusScoreMul * feverScoreMul * mutScoreMul);
       this.supportCharge = Math.min(
         100,
-        this.supportCharge + k.support * stats.supportChargeMul
+        this.supportCharge + k.support * stats.supportChargeMul * mutSupportMul
       );
       this.addFeverGauge(k.isElite ? 4.0 : 1.1);
       this.audio.playKill(this.combatSystem.combo);
@@ -931,6 +1056,40 @@ export class GameEngine {
         this.score += 320;
         this.showAlert('防衛危機解除!', 'safe', undefined, 2);
       }
+    }
+
+    for (const gd of combatOutcome.killedGoldenDrones) {
+      this.audio.playJackpot();
+      this.triggerScreenFlash('gold', 0.34);
+      this.addCameraShake(0.45);
+      this.supportCharge = Math.min(100, this.supportCharge + 45);
+      this.addFeverGauge(18);
+      this.spawnScoreOrbs(gd.x, gd.z, 10, 150, 1.2);
+      const pickedSkill = this.rng.pick(ROGUE_SKILL_LIST).id;
+      const skRes = this.upgradeSystem.grantRogueSkill(pickedSkill);
+      this.pushFloatingText({
+        x: gd.x,
+        y: 2.6,
+        z: gd.z,
+        text: `黄金輸送機撃破! ${skRes.name}`,
+        color: '#facc15',
+        scale: 1.45,
+      });
+      this.showAlert(`黄金ドローン報酬: ${skRes.name} Lv.${skRes.newLevel}`, 'gold', undefined, 2);
+    }
+
+    for (const mr of combatOutcome.killedMysteryRewardElites) {
+      this.supportCharge = Math.min(100, this.supportCharge + 22);
+      const pickedSkill = this.rng.pick(ROGUE_SKILL_LIST).id;
+      const skRes = this.upgradeSystem.grantRogueSkill(pickedSkill);
+      this.pushFloatingText({
+        x: mr.x,
+        y: 2.2,
+        z: mr.z,
+        text: `報酬: ${skRes.name}!`,
+        color: '#c084fc',
+        scale: 1.3,
+      });
     }
 
     // スコアオーブのマグネット吸引更新
@@ -1095,38 +1254,46 @@ export class GameEngine {
     const evoTier = this.getCaptainEvolutionTier();
     if (evoTier > this.lastCaptainEvoTier) {
       this.lastCaptainEvoTier = evoTier;
-      this.audio.playGateInvert();
-      this.addCameraShake(0.4);
-      this.triggerScreenFlash('gold', 0.32);
-      this.pushFloatingText({
-        x: this.playerX,
-        y: 2.6,
-        z: 0,
-        text: `EVOLUTION Mk-${evoTier + 1}!`,
-        color: '#facc15',
-        scale: 1.4,
-      });
-      this.pendingShockwaves.push({
-        x: this.playerX,
-        z: 0,
-        color: '#facc15',
-        maxRadius: 3.4,
-      });
-      this.pendingBursts.push({
-        x: this.playerX,
-        y: 1.1,
-        z: 0,
-        color: '#38bdf8',
-        count: 18,
-        speed: 8,
-      });
+      this.audio.playEvolution(evoTier);
+      this.loop.triggerSlowMotion(0.28, 0.22);
+      this.addCameraShake(0.55);
+      this.triggerScreenFlash(evoTier === 3 ? 'gold' : 'cyan', 0.36);
+      const evoColor = evoTier === 3 ? '#facc15' : '#38bdf8';
       const evoLabel =
         evoTier === 1
-          ? 'Mk-II'
+          ? 'MK-II'
           : evoTier === 2
-            ? 'Mk-III'
-            : 'Mk-IV';
-      this.showAlert(`進化 ${evoLabel}!`, 'gold');
+            ? 'MK-III'
+            : 'MK-IV';
+      // 天から降り注ぐ変身光の柱＋2重衝撃波
+      this.pendingImpactPillars.push({
+        x: this.playerX,
+        z: 0,
+        radius: 1.55,
+        color: evoColor,
+        height: 22,
+      });
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.9,
+        z: 0,
+        text: `EVOLUTION >> ${evoLabel}`,
+        color: '#facc15',
+        scale: 1.5,
+      });
+      this.pendingShockwaves.push(
+        { x: this.playerX, z: 0, color: evoColor, maxRadius: 4.2 },
+        { x: this.playerX, z: 0, color: '#ffffff', maxRadius: 6.2 }
+      );
+      this.pendingBursts.push({
+        x: this.playerX,
+        y: 1.2,
+        z: 0,
+        color: evoColor,
+        count: 28,
+        speed: 10.5,
+      });
+      this.showAlert(`EVOLUTION >> ${evoLabel}`, 'gold', undefined, 3);
     }
 
     // HUD を約20Hzで同期
@@ -1138,6 +1305,10 @@ export class GameEngine {
   }
 
   private applyGateOutcome(g: ReturnType<GateSystem['advanceAndCheckPass']>[number]): void {
+    if (g.isMystery) {
+      this.resolveMysteryGateOutcome();
+      return;
+    }
     if (g.isJackpot) {
       this.audio.playJackpot();
       this.triggerScreenFlash('gold', 0.38);
@@ -1219,6 +1390,84 @@ export class GameEngine {
       for (const syn of res.newlyActivatedSynergies) {
         this.showAlert(`連携: ${syn.name}`, 'gold');
       }
+    }
+    if (g.grantRogueSkillId) {
+      const skRes = this.upgradeSystem.grantRogueSkill(g.grantRogueSkillId);
+      this.upgradeSystem.grantGrowthPoints(1);
+      this.triggerScreenFlash('cyan', 0.28);
+      this.showAlert(`${skRes.name} Lv.${skRes.newLevel}`, 'gold', undefined, 2);
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.6,
+        z: -0.3,
+        text: `SKILL: ${skRes.name} Lv.${skRes.newLevel}!`,
+        color: ROGUE_SKILL_MAP[g.grantRogueSkillId].accentColor,
+        scale: 1.38,
+      });
+    }
+  }
+
+  private resolveMysteryGateOutcome(): void {
+    this.upgradeSystem.grantGrowthPoints(1);
+    const roll = this.rng.next();
+    if (roll < 0.34) {
+      const picked = this.rng.pick(ROGUE_SKILL_LIST);
+      const skRes = this.upgradeSystem.grantRogueSkill(picked.id);
+      this.audio.playJackpot();
+      this.triggerScreenFlash('gold', 0.36);
+      this.addCameraShake(0.45);
+      this.showAlert(`？大当たり: ${skRes.name} Lv.${skRes.newLevel}`, 'gold', undefined, 2);
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.5,
+        z: 0,
+        text: `MYSTERY: ${skRes.name}!`,
+        color: '#e879f9',
+        scale: 1.45,
+      });
+    } else if (roll < 0.62) {
+      const reinforcements = this.rng.int(8, 12);
+      this.combatSystem.addSoldiers(reinforcements);
+      this.audio.playGateInvert();
+      this.triggerScreenFlash('cyan', 0.3);
+      this.showAlert(`？兵士大量増援 +${reinforcements}!`, 'safe', undefined, 2);
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.5,
+        z: 0,
+        text: `兵士 +${reinforcements}!!`,
+        color: '#38bdf8',
+        scale: 1.45,
+      });
+    } else if (roll < 0.84) {
+      this.feverTimer = Math.max(this.feverTimer, 10.0);
+      this.feverGauge = 0;
+      this.audio.setFeverMode(true);
+      this.audio.playOverdrive();
+      this.triggerScreenFlash('gold', 0.42);
+      this.addCameraShake(0.6);
+      this.showAlert('？超連射FEVER 10秒!', 'gold', undefined, 2);
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.6,
+        z: 0,
+        text: 'HYPER FEVER 10s!!',
+        color: '#facc15',
+        scale: 1.5,
+      });
+    } else {
+      this.encounterSystem.spawnMysteryAmbush(this.tier, this.rng);
+      this.audio.playAlert();
+      this.addCameraShake(0.45);
+      this.showAlert('？強敵襲来! 倒せばスキル報酬', 'warning', undefined, 2);
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.5,
+        z: 0,
+        text: 'AMBUSH!!',
+        color: '#fb7185',
+        scale: 1.4,
+      });
     }
   }
 
@@ -1334,6 +1583,8 @@ export class GameEngine {
       waveKills: this.encounterSystem.waveKills,
       waveTarget: this.encounterSystem.waveTarget,
       nextBossDistance: this.nextBossDistance,
+      rogueSkills: { ...this.upgradeSystem.state.rogueSkills },
+      mutatorId: this.activeMutator?.id,
     };
 
     const nextSave = saveActiveRunSnapshot(gameStore.getSnapshot().save, snapshot);
@@ -1558,6 +1809,23 @@ export class GameEngine {
       })),
       aceChips: [...this.upgradeSystem.state.aceChips],
       growthPoints: this.upgradeSystem.state.growthPoints,
+      captainEvolutionTier: this.getCaptainEvolutionTier(),
+      rogueSkills: ROGUE_SKILL_LIST.filter(
+        (s) => (this.upgradeSystem.state.rogueSkills[s.id] ?? 0) > 0
+      ).map((s) => ({
+        id: s.id,
+        name: s.name,
+        level: this.upgradeSystem.state.rogueSkills[s.id],
+        accentColor: s.accentColor,
+      })),
+      activeMutator: this.activeMutator
+        ? {
+            id: this.activeMutator.id,
+            name: this.activeMutator.name,
+            shortEffect: this.activeMutator.shortEffect,
+            accentColor: this.activeMutator.accentColor,
+          }
+        : null,
       bossHud: bossSnap
         ? {
             name: bossSnap.name,
@@ -1599,10 +1867,12 @@ export class GameEngine {
     const distInStage = this.distance % 1000;
     const stageBlend = distInStage > 880 ? (distInStage - 880) / 120 : 0;
 
-    // 随伴兵士のビジュアル部隊算出（100体ごとミニメック・10体ごとゴールド精鋭・最大32体圧縮）
+    // 随伴兵士のビジュアル部隊算出（進化Tierごとのクリアランス＋最大32体圧縮）
+    const evoTier = this.getCaptainEvolutionTier();
     const soldiers = this.combatSystem.getVisualSquad(
       this.playerX,
-      this.upgradeSystem.state.soldierTypeId
+      this.upgradeSystem.state.soldierTypeId,
+      evoTier
     );
     const orbs = this.scoreOrbs.map((o) => ({
       x: o.x,
@@ -1630,6 +1900,7 @@ export class GameEngine {
     const hitCrosses = this.pendingHitCrosses.splice(0, this.pendingHitCrosses.length);
     const floatingTexts = this.pendingFloatingTexts.splice(0, 30);
     const impactPillars = this.pendingImpactPillars.splice(0, this.pendingImpactPillars.length);
+    const lightningArcs = this.pendingLightningArcs.splice(0, this.pendingLightningArcs.length);
 
     let inDanger = false;
     let escapeDir: -1 | 0 | 1 = 0;
@@ -1689,6 +1960,9 @@ export class GameEngine {
       floatingTextEvents: floatingTexts,
       impactPillars,
       shakeIntensity: this.cameraShake,
+      lightningArcs,
+      homingMissiles: this.combatSystem.getHomingMissileSnapshots(),
+      orbitalLasers: this.combatSystem.getOrbitalLaserSnapshots(),
       enemyProjectiles: this.enemyProjectiles.map((p) => {
         const progress = Math.min(1, p.elapsed / Math.max(0.05, p.duration));
         const arcY = Math.sin(progress * Math.PI) * 2.1;

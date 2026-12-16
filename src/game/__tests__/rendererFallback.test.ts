@@ -41,6 +41,9 @@ function createMinimalSnapshot(): FrameSnapshot {
     impactPillars: [],
     shakeIntensity: 0,
     enemyProjectiles: [],
+    lightningArcs: [],
+    homingMissiles: [],
+    orbitalLasers: [],
   };
 }
 

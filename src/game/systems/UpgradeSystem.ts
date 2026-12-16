@@ -1,8 +1,10 @@
 import { UPGRADE_CARD_POOL } from '../data/cards';
 import { EQUIPMENT_MAP } from '../data/equipment';
+import { ROGUE_SKILL_MAP } from '../data/rogueSkills';
 import { evaluateActiveSynergies, SYNERGY_MAP } from '../data/synergies';
 import type {
   EquipmentCategory,
+  RogueSkillId,
   SynergyDef,
   UpgradeCardDef,
 } from '../data/types';
@@ -21,13 +23,25 @@ export interface UpgradeState {
   chestCount: number;
   activeSynergies: string[];
   aceChips: string[];
+  rogueSkills: Record<RogueSkillId, number>;
 }
+
+const DEFAULT_ROGUE_SKILLS: Record<RogueSkillId, number> = {
+  chain_lightning: 0,
+  homing_missiles: 0,
+  orbital_laser: 0,
+  split_ricochet: 0,
+};
 
 export class UpgradeSystem {
   state: UpgradeState;
   private newlyUnlockedIds: string[] = [];
 
-  constructor(initial?: Partial<UpgradeState>) {
+  constructor(
+    initial?: Partial<Omit<UpgradeState, 'rogueSkills'>> & {
+      rogueSkills?: Partial<Record<RogueSkillId, number>>;
+    }
+  ) {
     this.state = {
       equipmentLevels: { primary_blue_falcon: 1, ...(initial?.equipmentLevels ?? {}) },
       primaryWeaponIds: initial?.primaryWeaponIds
@@ -43,8 +57,27 @@ export class UpgradeSystem {
       chestCount: initial?.chestCount ?? 0,
       activeSynergies: initial?.activeSynergies ? [...initial.activeSynergies] : [],
       aceChips: initial?.aceChips ? [...initial.aceChips] : [],
+      rogueSkills: {
+        ...DEFAULT_ROGUE_SKILLS,
+        ...(initial?.rogueSkills ?? {}),
+      },
     };
     this.recomputeSynergies();
+  }
+
+  grantRogueSkill(skillId: RogueSkillId): { newLevel: number; isNew: boolean; name: string } {
+    const prev = this.state.rogueSkills[skillId] ?? 0;
+    const next = Math.min(5, prev + 1);
+    this.state.rogueSkills[skillId] = next;
+    return {
+      newLevel: next,
+      isNew: prev === 0,
+      name: ROGUE_SKILL_MAP[skillId]?.name ?? skillId,
+    };
+  }
+
+  getTotalRogueSkillLevels(): number {
+    return Object.values(this.state.rogueSkills).reduce((sum, lv) => sum + lv, 0);
   }
 
   grantGrowthPoints(amount: number): void {

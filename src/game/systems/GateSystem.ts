@@ -1,5 +1,6 @@
 import { EQUIPMENT_LIST, EQUIPMENT_MAP } from '../data/equipment';
-import type { GateSnapshotItem, GateVisualType } from '../data/types';
+import { ROGUE_SKILL_LIST, ROGUE_SKILL_MAP } from '../data/rogueSkills';
+import type { GateSnapshotItem, GateVisualType, RogueSkillId } from '../data/types';
 import { SeededRandom } from '../engine/Random';
 
 export type GateEffectKind =
@@ -22,7 +23,9 @@ export type GateEffectKind =
   | 'equip_summon'
   | 'equip_bullet'
   | 'equip_armor'
-  | 'equip_soldier';
+  | 'equip_soldier'
+  | 'mystery'
+  | 'rogue_skill';
 
 export interface ActiveGate {
   id: number;
@@ -33,6 +36,7 @@ export interface ActiveGate {
   effectKind: GateEffectKind;
   value: number;
   equipmentId?: string;
+  rogueSkillId?: RogueSkillId;
   isNegative: boolean;
   invertProgress: number; // 0..1
   invertHp: number;
@@ -71,6 +75,8 @@ export interface GatePassOutcome {
   grantEquipmentId?: string;
   growthPointEarned: number;
   armorRecoveredFromSolo: boolean;
+  isMystery?: boolean;
+  grantRogueSkillId?: RogueSkillId;
 }
 
 export interface PendingGuardSpawn {
@@ -106,6 +112,7 @@ export class GateSystem {
   private spawnPhase = 0;
   private spawnedPairCount = 0;
   private grantedStarterWeapon = false;
+  private grantedStarterRogueSkill = false;
   bonusRewardPairsLeft = 0;
 
   reset(soloPassCount = 0): void {
@@ -116,6 +123,7 @@ export class GateSystem {
     this.spawnPhase = 0;
     this.spawnedPairCount = 0;
     this.grantedStarterWeapon = false;
+    this.grantedStarterRogueSkill = false;
     this.bonusRewardPairsLeft = 0;
   }
 
@@ -133,7 +141,8 @@ export class GateSystem {
     distanceDelta: number,
     tier: number,
     rng: SeededRandom,
-    ownedPrimaryIds?: string[]
+    ownedPrimaryIds?: string[],
+    mysteryRateMul: number = 1.0
   ): void {
     this.spawnDistanceAccum += distanceDelta;
     const threshold =
@@ -148,7 +157,7 @@ export class GateSystem {
         return;
       }
       this.spawnPhase = (this.spawnPhase + 1) % PHASE_DISTANCES.length;
-      this.spawnPair(tier, rng, -54, ownedPrimaryIds);
+      this.spawnPair(tier, rng, -54, ownedPrimaryIds, mysteryRateMul);
     }
   }
 
@@ -217,7 +226,8 @@ export class GateSystem {
     tier: number,
     rng: SeededRandom,
     z: number = -54,
-    ownedPrimaryIds: string[] = ['primary_blue_falcon']
+    ownedPrimaryIds: string[] = ['primary_blue_falcon'],
+    mysteryRateMul: number = 1.0
   ): void {
     this.spawnedPairCount += 1;
     const phase = this.spawnPhase;
@@ -241,9 +251,33 @@ export class GateSystem {
         z,
         tier,
         rng,
-        weaponGate.visualType
+        weaponGate.visualType,
+        mysteryRateMul
       );
       this.gates.push(weaponOnLeft ? weaponGate : altGate, weaponOnLeft ? altGate : weaponGate);
+      return;
+    }
+
+    // 序盤3〜4回目のゲートで特殊スキル（またはミステリー）ゲートを確実に体験できるようにする
+    if (
+      !this.grantedStarterRogueSkill &&
+      (this.spawnedPairCount === 4 || (this.spawnedPairCount === 3 && rng.next() < 0.6))
+    ) {
+      this.grantedStarterRogueSkill = true;
+      const skillOnLeft = rng.next() < 0.5;
+      const skillGate = this.createRogueSkillGate(skillOnLeft ? -2.35 : 2.35, z, tier, rng);
+      const altGate =
+        rng.next() < 0.4
+          ? this.createMysteryGate(skillOnLeft ? 2.35 : -2.35, z, tier)
+          : this.createRandomGate(
+              skillOnLeft ? 2.35 : -2.35,
+              z,
+              tier,
+              rng,
+              'skill',
+              mysteryRateMul
+            );
+      this.gates.push(skillOnLeft ? skillGate : altGate, skillOnLeft ? altGate : skillGate);
       return;
     }
 
@@ -253,7 +287,14 @@ export class GateSystem {
       const highX = highOnLeft ? -2.35 : 2.35;
       const otherX = highOnLeft ? 2.35 : -2.35;
       const highGate = this.createHighRewardGate(highX, z, tier, rng);
-      const otherGate = this.createRandomGate(otherX, z, tier, rng, highGate.visualType);
+      const otherGate = this.createRandomGate(
+        otherX,
+        z,
+        tier,
+        rng,
+        highGate.visualType,
+        mysteryRateMul
+      );
       this.gates.push(highOnLeft ? highGate : otherGate, highOnLeft ? otherGate : highGate);
       this.pendingGuardSpawns.push({
         x: highX,
@@ -278,8 +319,8 @@ export class GateSystem {
       return;
     }
 
-    const leftGate = this.createRandomGate(-2.35, z, tier, rng);
-    const rightGate = this.createRandomGate(2.35, z, tier, rng, leftGate.visualType);
+    const leftGate = this.createRandomGate(-2.35, z, tier, rng, undefined, mysteryRateMul);
+    const rightGate = this.createRandomGate(2.35, z, tier, rng, leftGate.visualType, mysteryRateMul);
     this.gates.push(leftGate, rightGate);
   }
 
@@ -631,26 +672,92 @@ export class GateSystem {
     };
   }
 
+  createMysteryGate(x: number, z: number, tier: number): ActiveGate {
+    return {
+      id: this.nextGateId++,
+      x,
+      z,
+      width: 3.6,
+      visualType: 'mystery',
+      effectKind: 'mystery',
+      value: 1,
+      isNegative: false,
+      invertProgress: 0,
+      invertHp: 95 + (tier - 1) * 38,
+      inverted: false,
+      passed: false,
+      hitFlash: 0,
+      countUpMode: false,
+      initialAbsValue: 1,
+      stepValue: 1,
+      stepDamageAccum: 0,
+      stepDamageCost: 22,
+      maxInvertedValue: 1,
+    };
+  }
+
+  createRogueSkillGate(
+    x: number,
+    z: number,
+    tier: number,
+    rng: SeededRandom,
+    explicitSkillId?: RogueSkillId
+  ): ActiveGate {
+    const skill = explicitSkillId
+      ? ROGUE_SKILL_MAP[explicitSkillId]
+      : rng.pick(ROGUE_SKILL_LIST);
+    return {
+      id: this.nextGateId++,
+      x,
+      z,
+      width: 3.6,
+      visualType: 'skill',
+      effectKind: 'rogue_skill',
+      value: 1,
+      rogueSkillId: skill.id,
+      isNegative: false,
+      invertProgress: 0,
+      invertHp: 95 + (tier - 1) * 38,
+      inverted: false,
+      passed: false,
+      hitFlash: 0,
+      countUpMode: false,
+      initialAbsValue: 1,
+      stepValue: 1,
+      stepDamageAccum: 0,
+      stepDamageCost: 22,
+      maxInvertedValue: 1,
+    };
+  }
+
   private createRandomGate(
     x: number,
     z: number,
     tier: number,
     rng: SeededRandom,
-    avoidType?: GateVisualType
+    avoidType?: GateVisualType,
+    mysteryRateMul: number = 1.0
   ): ActiveGate {
     const roll = rng.next();
     let visualType: GateVisualType;
 
-    if (roll < 0.02 && avoidType !== 'jackpot') {
+    const mysteryChance = Math.min(0.24, 0.08 * mysteryRateMul);
+    if (roll < mysteryChance && avoidType !== 'mystery') {
+      return this.createMysteryGate(x, z, tier);
+    }
+    if (roll < mysteryChance + 0.1 && avoidType !== 'skill') {
+      return this.createRogueSkillGate(x, z, tier, rng);
+    }
+    if (roll < mysteryChance + 0.12 && avoidType !== 'jackpot') {
       return this.createJackpotGate(x, z, tier);
     }
-    if (roll < 0.40) {
+    if (roll < 0.44) {
       visualType = 'red';
-    } else if (roll < 0.60) {
+    } else if (roll < 0.64) {
       visualType = 'blue';
-    } else if (roll < 0.80) {
+    } else if (roll < 0.82) {
       visualType = 'green';
-    } else if (roll < 0.89) {
+    } else if (roll < 0.9) {
       visualType = 'weapon';
     } else if (roll < 0.95) {
       visualType = 'subweapon';
@@ -872,11 +979,14 @@ export class GateSystem {
       positive,
       inverted: gate.inverted,
       isJackpot: gate.visualType === 'jackpot',
+      isMystery: gate.visualType === 'mystery',
       label: gate.equipmentId
         ? labels.main
-        : gate.effectKind === 'tradeoff'
-          ? `${labels.main} ${labels.sub}`
-          : `${labels.top} ${labels.main}`,
+        : gate.rogueSkillId
+          ? labels.main
+          : gate.effectKind === 'tradeoff'
+            ? `${labels.main} ${labels.sub}`
+            : `${labels.top} ${labels.main}`,
       soldiersDelta: 0,
       soldiersMultiplier: 1,
       fireRatePctDelta: 0,
@@ -891,9 +1001,14 @@ export class GateSystem {
       rangeDelta: 0,
       legionDamagePctDelta: 0,
       grantEquipmentId: gate.equipmentId,
+      grantRogueSkillId: gate.rogueSkillId,
       growthPointEarned: positive ? 1 : 0,
       armorRecoveredFromSolo: false,
     };
+
+    if (gate.visualType === 'mystery' || gate.effectKind === 'rogue_skill') {
+      return outcome;
+    }
 
     if (gate.visualType === 'jackpot') {
       const stepIdx = Math.max(0, Math.min(JACKPOT_STEPS.length - 1, gate.jackpotStep ?? 0));
@@ -980,6 +1095,21 @@ export class GateSystem {
   }
 
   formatGateLabel(gate: ActiveGate): { top: string; main: string; sub: string } {
+    if (gate.visualType === 'mystery') {
+      return {
+        top: 'MYSTERY',
+        main: '?',
+        sub: '運命のランダム!',
+      };
+    }
+    if (gate.rogueSkillId && ROGUE_SKILL_MAP[gate.rogueSkillId]) {
+      const sk = ROGUE_SKILL_MAP[gate.rogueSkillId];
+      return {
+        top: '特殊スキル',
+        main: sk.name,
+        sub: sk.shortTag,
+      };
+    }
     if (gate.visualType === 'jackpot') {
       const stepIdx = Math.max(0, Math.min(JACKPOT_STEPS.length - 1, gate.jackpotStep ?? 0));
       const info = JACKPOT_STEPS[stepIdx];
@@ -1132,6 +1262,23 @@ export class GateSystem {
     if (!best) return null;
 
     const positive = !best.isNegative;
+    if (best.visualType === 'mystery') {
+      return {
+        label: 'MYSTERY ?',
+        before: 'ランダム',
+        after: '何かが起きる!',
+        positive: true,
+      };
+    }
+    if (best.rogueSkillId && ROGUE_SKILL_MAP[best.rogueSkillId]) {
+      const sk = ROGUE_SKILL_MAP[best.rogueSkillId];
+      return {
+        label: sk.name,
+        before: '特殊スキル',
+        after: '獲得 / LvUP',
+        positive: true,
+      };
+    }
     if (best.visualType === 'jackpot') {
       const stepIdx = Math.max(0, Math.min(JACKPOT_STEPS.length - 1, best.jackpotStep ?? 0));
       const info = JACKPOT_STEPS[stepIdx];

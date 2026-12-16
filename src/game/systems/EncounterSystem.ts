@@ -19,6 +19,8 @@ export interface ActiveEnemy {
   hp: number;
   maxHp: number;
   isElite: boolean;
+  mysteryReward?: boolean;
+  escapeTimer?: number;
   scoreValue: number;
   supportValue: number;
   contactDamage: number;
@@ -87,6 +89,7 @@ export class EncounterSystem {
   private nextNodeId = 1;
   private waveSpawnTimer = 0.8;
   private encounterTimer = 14;
+  private goldenDroneTimer = 24;
   waveKills = 0;
   waveTarget = 30;
 
@@ -95,6 +98,7 @@ export class EncounterSystem {
     this.nodes = [];
     this.waveSpawnTimer = 0.7;
     this.encounterTimer = 13;
+    this.goldenDroneTimer = 24;
     this.waveKills = waveKills;
     this.waveTarget = waveTarget;
   }
@@ -112,13 +116,15 @@ export class EncounterSystem {
       x: params.x,
       baseX: params.x,
       age: 0,
-      y: params.y ?? (params.kind === 'drone' ? 1.95 : 0),
+      y: params.y ?? (params.kind === 'drone' || params.kind === 'golden_drone' ? 1.95 : 0),
       z: params.z,
       vx: params.vx ?? 0,
       vz: params.vz ?? 7.0,
       hp: params.hp ?? maxHp,
       maxHp,
       isElite: params.isElite ?? false,
+      mysteryReward: params.mysteryReward ?? false,
+      escapeTimer: params.escapeTimer,
       scoreValue: params.scoreValue ?? 120,
       supportValue: params.supportValue ?? 3.5,
       contactDamage: params.contactDamage ?? 16,
@@ -156,19 +162,85 @@ export class EncounterSystem {
     });
   }
 
+  spawnGoldenDrone(tier: number, rng: SeededRandom): ActiveEnemy {
+    const startX = rng.next() < 0.5 ? -3.4 : 3.4;
+    return this.spawnEnemy({
+      kind: 'golden_drone',
+      x: startX,
+      y: 2.1,
+      z: -40,
+      vx: startX < 0 ? 4.6 : -4.6,
+      vz: 11.5,
+      maxHp: Math.round((145 + (tier - 1) * 75) * 1.0),
+      isElite: true,
+      escapeTimer: 9.5,
+      scoreValue: 1500,
+      supportValue: 30,
+      contactDamage: 0,
+      scale: 1.05,
+    });
+  }
+
+  spawnMysteryAmbush(tier: number, rng: SeededRandom): void {
+    const hpScale = 1 + (tier - 1) * 0.42;
+    this.spawnEnemy({
+      kind: 'tank',
+      x: rng.next() < 0.5 ? -2.2 : 2.2,
+      z: -42,
+      vz: 6.2,
+      maxHp: Math.round(165 * hpScale),
+      isElite: true,
+      mysteryReward: true,
+      scoreValue: 550,
+      supportValue: 14,
+      contactDamage: 22 + tier * 2,
+      scale: 1.32,
+      attackCooldown: 1.8,
+    });
+    for (const ox of [-3.1, 0, 3.1]) {
+      this.spawnEnemy({
+        kind: 'robot',
+        x: ox,
+        z: -44,
+        vz: 7.1,
+        maxHp: Math.round(42 * hpScale),
+        isElite: true,
+        mysteryReward: true,
+        scoreValue: 220,
+        supportValue: 5,
+        contactDamage: 15 + tier * 2,
+        scale: 1.1,
+      });
+    }
+  }
+
   updateSpawning(
     dt: number,
     tier: number,
     bossActive: boolean,
     rng: SeededRandom,
-    distance: number = 0
+    distance: number = 0,
+    options?: {
+      enemySpeedMul?: number;
+      enemyHpMul?: number;
+      eliteRateMul?: number;
+      goldenDroneRateMul?: number;
+    }
   ): void {
     if (bossActive) return;
 
     this.waveSpawnTimer -= dt;
     if (this.waveSpawnTimer <= 0) {
       this.waveSpawnTimer = Math.max(1.05, (tier <= 2 ? 2.05 : 2.3) - (tier - 1) * 0.2);
-      this.spawnWaveGroup(tier, rng, distance);
+      this.spawnWaveGroup(tier, rng, distance, options);
+    }
+
+    // 逃走する黄金輸送ドローン
+    const goldenMul = options?.goldenDroneRateMul ?? 1.0;
+    this.goldenDroneTimer -= dt * goldenMul;
+    if (this.goldenDroneTimer <= 0) {
+      this.goldenDroneTimer = 36;
+      this.spawnGoldenDrone(tier, rng);
     }
 
     // 第6段以降の途中遭遇・ミニ挑戦
@@ -179,11 +251,23 @@ export class EncounterSystem {
     }
   }
 
-  private spawnWaveGroup(tier: number, rng: SeededRandom, distance: number = 0): void {
-    const hpScale = tier === 1 ? 1.0 : 1 + (tier - 1) * 0.4 + Math.max(0, tier - 3) * 0.18;
+  private spawnWaveGroup(
+    tier: number,
+    rng: SeededRandom,
+    distance: number = 0,
+    options?: {
+      enemySpeedMul?: number;
+      enemyHpMul?: number;
+      eliteRateMul?: number;
+    }
+  ): void {
+    const hpMul = options?.enemyHpMul ?? 1.0;
+    const hpScale =
+      (tier === 1 ? 1.0 : 1 + (tier - 1) * 0.4 + Math.max(0, tier - 3) * 0.18) * hpMul;
     const laneCenter = rng.next() < 0.5 ? -2.35 : 2.35;
     const dualSide = distance >= 100;
     const roll = rng.next();
+    const eliteBonusThreshold = (options?.eliteRateMul ?? 1.0) > 1.2 && tier >= 2 ? 0.22 : 0.9;
 
     if (roll < 0.46) {
       // 道路左端〜右端まで広がる横一列〜複数列の「敵の壁」ロボット隊列
@@ -262,7 +346,7 @@ export class EncounterSystem {
           });
         }
       }
-    } else if (roll < 0.90 || tier === 1) {
+    } else if ((roll < 0.90 && eliteBonusThreshold > 0.5) || tier === 1) {
       // 警戒縞バリケード + 後続ロボ（100m以降は両側にも展開）
       this.spawnEnemy({
         kind: 'barricade',
@@ -466,7 +550,8 @@ export class EncounterSystem {
     dt: number,
     playerX: number,
     tier: number,
-    scrollSpeed: number
+    scrollSpeed: number,
+    enemySpeedMul: number = 1.0
   ): EncounterUpdateOutcome {
     const outcome: EncounterUpdateOutcome = {
       leakedEnemies: [],
@@ -507,8 +592,34 @@ export class EncounterSystem {
         }
       }
 
-      const speedScale = 1 - enemy.slowRatio;
+      const speedScale = (1 - enemy.slowRatio) * enemySpeedMul;
       enemy.age += dt;
+      if (enemy.kind === 'golden_drone') {
+        enemy.escapeTimer = (enemy.escapeTimer ?? 9.5) - dt;
+        if (enemy.escapeTimer <= 0) {
+          // 逃走タイムアウト：高速で後方へ飛び去る
+          enemy.z -= 24 * dt;
+          if (enemy.z < -68) {
+            continue;
+          }
+        } else {
+          if (enemy.z < -20) {
+            enemy.z = Math.min(-18.5, enemy.z + enemy.vz * speedScale * dt);
+          } else {
+            enemy.z = -18.5 + Math.sin(enemy.age * 2.8) * 2.4;
+          }
+          enemy.x = Math.max(
+            -4.25,
+            Math.min(4.25, enemy.x + enemy.vx * speedScale * dt + Math.cos(enemy.age * 6) * 2.2 * dt)
+          );
+          if (Math.abs(enemy.x) >= 4.2) enemy.vx *= -1;
+        }
+        if (enemy.hp > 0) {
+          survivingEnemies.push(enemy);
+        }
+        continue;
+      }
+
       if (enemy.kind === 'spider') {
         enemy.x = Math.max(
           -4.4,

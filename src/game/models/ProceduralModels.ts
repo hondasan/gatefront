@@ -720,6 +720,44 @@ export function buildEnemyUnitModel(
       root.add(r);
       rotors.push(r);
     }
+  } else if (kind === 'golden_drone') {
+    const body = register(new THREE.Mesh(a.geoDroneBody, a.matYellowArmor), a.matYellowArmor);
+    body.scale.set(1.25, 1.1, 1.25);
+    body.position.y = 0.42;
+    root.add(body);
+
+    const core = new THREE.Mesh(a.geoCoreOrb, a.matOrangeArmor);
+    core.scale.setScalar(1.05);
+    core.position.set(0, 0.48, 0);
+    root.add(core);
+    coreOrb = core;
+
+    for (const side of [-1, 1] as const) {
+      const wing = register(new THREE.Mesh(a.geoWingBlade, a.matSoldierGold), a.matSoldierGold);
+      wing.scale.set(1.25, 1.0, 1.15);
+      wing.position.set(side * 0.58, 0.46, -0.05);
+      wing.rotation.z = side * 0.25;
+      root.add(wing);
+    }
+
+    const aura = new THREE.Mesh(a.geoShieldRing, a.matYellowVisor);
+    aura.rotation.x = Math.PI / 2;
+    aura.position.set(0, 0.45, 0);
+    root.add(aura);
+    auraRing = aura;
+
+    const scanCone = new THREE.Mesh(a.geoScanCone, a.matYellowVisor);
+    scanCone.position.set(0, -0.82, 0.1);
+    root.add(scanCone);
+
+    rotors = [];
+    for (const rx of [-0.62, 0.62]) {
+      const r = new THREE.Mesh(a.geoDroneRotor, a.matYellowVisor);
+      r.rotation.x = Math.PI / 2;
+      r.position.set(rx, 0.62, 0);
+      root.add(r);
+      rotors.push(r);
+    }
   } else if (kind === 'mech') {
     const torso = register(new THREE.Mesh(a.geoTankHull, a.matMechDarkRed), a.matMechDarkRed);
     torso.scale.set(1.1, 1.55, 0.92);

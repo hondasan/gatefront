@@ -277,6 +277,44 @@ export const UPGRADE_CARD_POOL: UpgradeCardDef[] = [
       aceEffectTag: '防空エース',
     },
   },
+
+  // ==================== ローグライト特殊スキル ====================
+  {
+    id: 'card_rogue_chain_lightning',
+    category: 'tactical',
+    title: 'チェーンライトニング',
+    subtitle: '特殊スキル · 連鎖電撃',
+    description: '命中敵から周囲3〜5体へギザギザの青白電撃が連鎖し、追加ダメージ＋痺れ減速を付与。',
+    accentColor: '#38bdf8',
+    effect: { grantRogueSkillId: 'chain_lightning' },
+  },
+  {
+    id: 'card_rogue_homing_missiles',
+    category: 'tactical',
+    title: 'ホーミング・マイクロミサイル',
+    subtitle: '特殊スキル · 8連装追尾弾幕',
+    description: '背部から8発の小型ミサイルが弧を描いて上空へ飛び出し、敵やボスへ自動追尾爆撃。',
+    accentColor: '#fb923c',
+    effect: { grantRogueSkillId: 'homing_missiles' },
+  },
+  {
+    id: 'card_rogue_orbital_laser',
+    category: 'tactical',
+    title: 'オービタル・レーザー',
+    subtitle: '特殊スキル · 衛星軌道照射',
+    description: '最高HP敵の頭上から極太の垂直衛星レーザーが降り注ぎ、発光クレーターと多段ヒットを発生。',
+    accentColor: '#e879f9',
+    effect: { grantRogueSkillId: 'orbital_laser' },
+  },
+  {
+    id: 'card_rogue_split_ricochet',
+    category: 'tactical',
+    title: 'スプリット・リコシェ',
+    subtitle: '特殊スキル · 高速分裂跳弾',
+    description: '弾が敵に命中した瞬間に2〜3方向へ高速分裂し、周囲の別目標へ連続跳弾する。',
+    accentColor: '#4ade80',
+    effect: { grantRogueSkillId: 'split_ricochet' },
+  },
 ];
 
 export const REROLL_BASE_COST = 30;

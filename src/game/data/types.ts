@@ -1,3 +1,50 @@
+export type RogueSkillId =
+  | 'chain_lightning'
+  | 'homing_missiles'
+  | 'orbital_laser'
+  | 'split_ricochet';
+
+export interface StageMutatorDef {
+  id: string;
+  name: string;
+  shortEffect: string;
+  accentColor: string;
+  fireRatePct?: number;
+  damagePct?: number;
+  critBonus?: number;
+  enemySpeedMul?: number;
+  enemyHpMul?: number;
+  mysteryRateMul?: number;
+  gateInvertSpeedMul?: number;
+  eliteRateMul?: number;
+  scoreMul?: number;
+  supportChargeMul?: number;
+  goldenDroneRateMul?: number;
+}
+
+export interface LightningArcEvent {
+  points: Array<{ x: number; y: number; z: number }>;
+  color: string;
+}
+
+export interface HomingMissileSnapshot {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  color: string;
+}
+
+export interface OrbitalLaserSnapshot {
+  x: number;
+  z: number;
+  radius: number;
+  intensity: number;
+  color: string;
+}
+
 export type EquipmentCategory =
   | 'primary'
   | 'soldier'
@@ -157,6 +204,7 @@ export interface UpgradeCardDef {
     scoreMulAdd?: number;
     airstrikeIntervalReduceSec?: number;
     aceEffectTag?: string;
+    grantRogueSkillId?: RogueSkillId;
   };
 }
 
@@ -319,6 +367,8 @@ export interface ActiveRunSnapshot {
   waveKills: number;
   waveTarget: number;
   nextBossDistance: number;
+  rogueSkills?: Record<string, number>;
+  mutatorId?: string;
 }
 
 export type GateVisualType =
@@ -328,7 +378,9 @@ export type GateVisualType =
   | 'weapon'
   | 'subweapon'
   | 'summon'
-  | 'jackpot';
+  | 'jackpot'
+  | 'mystery'
+  | 'skill';
 
 export interface GateSnapshotItem {
   id: number;
@@ -350,6 +402,7 @@ export type EnemyVisualKind =
   | 'spider'
   | 'tank'
   | 'drone'
+  | 'golden_drone'
   | 'mech'
   | 'barricade'
   | 'barrel'
@@ -546,6 +599,9 @@ export interface FrameSnapshot {
   impactPillars: ImpactPillarEvent[];
   shakeIntensity: number;
   enemyProjectiles: EnemyProjectileSnapshot[];
+  lightningArcs: LightningArcEvent[];
+  homingMissiles: HomingMissileSnapshot[];
+  orbitalLasers: OrbitalLaserSnapshot[];
 }
 
 export interface HudState {
@@ -593,6 +649,9 @@ export interface HudState {
   activeSynergies: Array<{ id: string; name: string; tagLabel: string }>;
   aceChips: string[];
   growthPoints: number;
+  captainEvolutionTier: 0 | 1 | 2 | 3;
+  rogueSkills: Array<{ id: RogueSkillId; name: string; level: number; accentColor: string }>;
+  activeMutator: { id: string; name: string; shortEffect: string; accentColor: string } | null;
   bossHud: {
     name: string;
     hpRatio: number;

@@ -21,6 +21,8 @@ export class AudioEngine {
   private lastGateStepAt = 0;
   private lastOrbSoundAt = 0;
   private lastExplosionAt = 0;
+  private lastLightningAt = 0;
+  private lastLaserAt = 0;
 
   unlock(): void {
     if (typeof window === 'undefined') return;
@@ -399,5 +401,51 @@ export class AudioEngine {
     notes.forEach((f, idx) => {
       this.playNote(this.seGain!, f, 'triangle', 0.14, 0.24, now + idx * 0.045);
     });
+  }
+
+  playEvolution(tier: number): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const baseNotes =
+      tier >= 3
+        ? [392.0, 523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : tier === 2
+          ? [349.23, 440.0, 587.33, 880.0, 1174.66]
+          : [293.66, 392.0, 523.25, 783.99];
+    this.playNote(this.seGain, 110, 'sawtooth', 0.35, 0.24, now);
+    baseNotes.forEach((f, idx) => {
+      this.playNote(this.seGain!, f, 'triangle', 0.22, 0.24, now + 0.04 + idx * 0.045);
+      this.playNote(this.seGain!, f * 1.5, 'sine', 0.16, 0.12, now + 0.06 + idx * 0.045);
+    });
+  }
+
+  playLightning(): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastLightningAt < 70) return;
+    this.lastLightningAt = nowMs;
+
+    const now = this.ctx.currentTime;
+    this.playNote(this.seGain, 1520, 'sawtooth', 0.045, 0.12, now);
+    this.playNote(this.seGain, 980, 'square', 0.055, 0.09, now + 0.02);
+  }
+
+  playMissileSalvo(): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < 4; i++) {
+      this.playNote(this.seGain, 420 + i * 95, 'triangle', 0.075, 0.11, now + i * 0.032);
+    }
+  }
+
+  playOrbitalLaser(): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastLaserAt < 180) return;
+    this.lastLaserAt = nowMs;
+
+    const now = this.ctx.currentTime;
+    this.playNote(this.seGain, 85, 'sawtooth', 0.42, 0.22, now);
+    this.playNote(this.seGain, 820, 'sine', 0.36, 0.15, now + 0.02);
   }
 }

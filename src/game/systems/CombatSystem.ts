@@ -3,7 +3,10 @@ import type {
   BulletSnapshotItem,
   FloatingTextEvent,
   HitCrossEvent,
+  HomingMissileSnapshot,
   LaneSide,
+  LightningArcEvent,
+  OrbitalLaserSnapshot,
   ParticleBurstEvent,
   ShockwaveEvent,
 } from '../data/types';
@@ -58,20 +61,57 @@ export interface CombatUpdateOutcome {
   hitCrosses: HitCrossEvent[];
   floatingTexts: FloatingTextEvent[];
   killedPositions: Array<{ x: number; z: number; isElite: boolean; isBarrel: boolean }>;
+  killedGoldenDrones: Array<{ x: number; z: number }>;
+  killedMysteryRewardElites: Array<{ x: number; z: number }>;
+  lightningArcs: LightningArcEvent[];
+  lightningTriggered: boolean;
+  missilesLaunched: number;
+  orbitalLaserFired: boolean;
   healFromMedic: number;
   armorFromRegen: number;
+}
+
+interface ActiveHomingMissile {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  damage: number;
+  targetId: number | null;
+  targetBoss: boolean;
+  color: string;
+}
+
+interface ActiveOrbitalLaser {
+  x: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  damagePerTick: number;
+  color: string;
 }
 
 export class CombatSystem {
   readonly maxBullets = 420;
 
   bullets: ActiveBullet[] = [];
+  activeMissiles: ActiveHomingMissile[] = [];
+  activeOrbitalLasers: ActiveOrbitalLaser[] = [];
   soldiersCount = 0;
   private fireCooldown = 0;
   private soldierStaggerTimer = 0;
   private soldierFireCursor = 0;
   private subCooldowns = new Map<string, number>();
   private summonCooldowns = new Map<string, number>();
+  private chainHitCounter = 0;
+  private missileSalvoTimer = 0.8;
+  private orbitalLaserTimer = 1.2;
+  private ricochetSpawnedThisFrame = 0;
 
   combo = 0;
   comboTimer = 0;
@@ -84,12 +124,18 @@ export class CombatSystem {
 
   reset(soldiersCount = 0): void {
     this.bullets = [];
+    this.activeMissiles = [];
+    this.activeOrbitalLasers = [];
     this.soldiersCount = Math.max(0, soldiersCount);
     this.fireCooldown = 0;
     this.soldierStaggerTimer = 0;
     this.soldierFireCursor = 0;
     this.subCooldowns.clear();
     this.summonCooldowns.clear();
+    this.chainHitCounter = 0;
+    this.missileSalvoTimer = 0.8;
+    this.orbitalLaserTimer = 1.2;
+    this.ricochetSpawnedThisFrame = 0;
     this.combo = 0;
     this.comboTimer = 0;
     this.medicTimer = 0;
@@ -112,7 +158,8 @@ export class CombatSystem {
 
   getVisualSquad(
     playerX: number,
-    soldierTypeId: string
+    soldierTypeId: string,
+    captainEvolutionTier: 0 | 1 | 2 | 3 = 0
   ): Array<{ x: number; z: number; rank: number; typeId: string; tier: 'normal' | 'elite' | 'mech' }> {
     const total = this.soldiersCount;
     if (total <= 0) return [];
@@ -123,6 +170,7 @@ export class CombatSystem {
     const remNormal = remAfterMech % 10;
     const normalCount = Math.min(Math.max(0, 32 - mechCount - eliteCount), remNormal);
 
+    const clearance = [0, 0.3, 0.6, 0.9][captainEvolutionTier] ?? 0;
     const rank = this.getSoldierRank().rank;
     const list: Array<{
       x: number;
@@ -132,7 +180,7 @@ export class CombatSystem {
       tier: 'normal' | 'elite' | 'mech';
     }> = [];
 
-    // 兵士の密集横隊フォーメーション（コンパクト化：横幅±1.15以内・縦間隔0.48・sz = 0.72 + row * 0.48）
+    // 兵士の密集横隊フォーメーション（進化Tierに応じたクリアランスを確保）
     let rowCursor = 0;
     if (mechCount > 0) {
       for (let i = 0; i < mechCount; i++) {
@@ -142,7 +190,7 @@ export class CombatSystem {
         const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowSize - 1) / 2) * 0.54));
         list.push({
           x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
-          z: 0.72 + row * 0.48,
+          z: 0.72 + clearance + row * 0.48,
           rank,
           typeId: soldierTypeId,
           tier: 'mech',
@@ -159,7 +207,7 @@ export class CombatSystem {
         const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowCount - 1) / 2) * 0.42));
         list.push({
           x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
-          z: 0.72 + row * 0.48,
+          z: 0.72 + clearance + row * 0.48,
           rank,
           typeId: soldierTypeId,
           tier: 'elite',
@@ -177,7 +225,7 @@ export class CombatSystem {
         const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowCount - 1) / 2) * 0.38));
         list.push({
           x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
-          z: 0.72 + row * 0.48,
+          z: 0.72 + clearance + row * 0.48,
           rank,
           typeId: soldierTypeId,
           tier: 'normal',
@@ -206,6 +254,9 @@ export class CombatSystem {
     bonusRange: number;
     overdriveActive: boolean;
     feverActive?: boolean;
+    mutatorDamagePct?: number;
+    mutatorFireRatePct?: number;
+    mutatorCritBonus?: number;
     upgrades: UpgradeSystem;
   }): {
     damagePct: number;
@@ -229,7 +280,7 @@ export class CombatSystem {
 
     let dmgMul =
       (params.baseDamagePct / 100) *
-      (1 + params.bonusDamagePct / 100) *
+      (1 + (params.bonusDamagePct + (params.mutatorDamagePct ?? 0)) / 100) *
       (leadDef?.combatParams.damageMul ?? 1.0) *
       (1 + (leadLv - 1) * 0.14);
 
@@ -239,12 +290,12 @@ export class CombatSystem {
     }
 
     let fireRateMul =
-      (1 + params.bonusFireRatePct / 100) *
+      (1 + (params.bonusFireRatePct + (params.mutatorFireRatePct ?? 0)) / 100) *
       (leadDef?.combatParams.fireRateMul ?? 1.0) *
       (1 + (leadLv - 1) * 0.04);
 
     let range = 18 + params.bonusRange + (leadDef?.combatParams.rangeAdd ?? 0);
-    let critChance = 0.05 + (leadDef?.combatParams.critBonus ?? 0);
+    let critChance = 0.05 + (leadDef?.combatParams.critBonus ?? 0) + (params.mutatorCritBonus ?? 0);
     let damageReduceRatio = 0;
     let moveSpeedMul = 1.0;
     let dodgeGraceBonus = 0;
@@ -339,8 +390,14 @@ export class CombatSystem {
     bossSystem: BossSystem,
     gateInvertSpeedMul: number,
     rng: SeededRandom,
-    feverActive: boolean = false
+    feverActive: boolean = false,
+    options?: { captainEvolutionTier?: 0 | 1 | 2 | 3 }
   ): CombatUpdateOutcome {
+    const evoTier = options?.captainEvolutionTier ?? 0;
+    const captainScaleMult = [1.0, 1.22, 1.45, 1.7][evoTier] ?? 1.0;
+    const soldierClearance = [0, 0.3, 0.6, 0.9][evoTier] ?? 0;
+    this.ricochetSpawnedThisFrame = 0;
+
     const outcome: CombatUpdateOutcome = {
       shotsFired: 0,
       mainWeaponFired: false,
@@ -355,6 +412,12 @@ export class CombatSystem {
       hitCrosses: [],
       floatingTexts: [],
       killedPositions: [],
+      killedGoldenDrones: [],
+      killedMysteryRewardElites: [],
+      lightningArcs: [],
+      lightningTriggered: false,
+      missilesLaunched: 0,
+      orbitalLaserFired: false,
       healFromMedic: 0,
       armorFromRegen: 0,
     };
@@ -461,9 +524,9 @@ export class CombatSystem {
           (bulletTypes.includes('bullet_phase') ? 2 : 0) +
           awakePierceAdd;
         this.pushBullet({
-          x: playerX + offset,
-          y: 0.88,
-          z: -1.05,
+          x: playerX + offset * captainScaleMult,
+          y: 0.88 * (0.72 + 0.28 * captainScaleMult),
+          z: -1.05 * captainScaleMult,
           vx: Math.sin(angleRad) * speed,
           vz: -Math.cos(angleRad) * speed,
           damage: baseUnitDamage * critMul * compressionMul,
@@ -551,7 +614,7 @@ export class CombatSystem {
         const col = idx % 5;
         const offsetX = Math.max(-0.95, Math.min(0.95, (col - 2) * 0.38));
         const sx = Math.max(-4.5, Math.min(4.5, playerX + offsetX));
-        const sz = 0.72 + row * 0.48 - 0.42;
+        const sz = 0.72 + soldierClearance + row * 0.48 - 0.42;
         const jitter = (rng.next() - 0.5) * 0.04;
         const shotAngle = baseAimRad * 0.8 + jitter;
 
@@ -611,6 +674,19 @@ export class CombatSystem {
       upgrades,
       encounterSystem,
       bossSystem
+    );
+
+    // ローグライト2スキル（8連ホーミングミサイル斉射 / オービタルレーザー）更新
+    this.updateRogueSkills(
+      dt,
+      playerX,
+      captainScaleMult,
+      stats,
+      upgrades,
+      encounterSystem,
+      bossSystem,
+      rng,
+      outcome
     );
 
     // 弾丸移動とヒット判定
@@ -791,7 +867,7 @@ export class CombatSystem {
           const enemy = cand.enemy;
           b.hitIds.add(enemy.id);
           outcome.hits++;
-          this.applyHitToEnemy(enemy, b, encounterSystem, outcome);
+          this.applyHitToEnemy(enemy, b, encounterSystem, upgrades, rng, outcome);
 
           if (b.pierceLeft > 0) {
             b.pierceLeft -= 1;
@@ -887,6 +963,12 @@ export class CombatSystem {
           isElite: enemy.isElite,
           isBarrel: enemy.kind === 'barrel',
         });
+        if (enemy.kind === 'golden_drone') {
+          outcome.killedGoldenDrones.push({ x: enemy.x, z: enemy.z });
+        }
+        if (enemy.mysteryReward) {
+          outcome.killedMysteryRewardElites.push({ x: enemy.x, z: enemy.z });
+        }
         if (enemy.isElite && outcome.floatingTexts.length < 8) {
           outcome.floatingTexts.push({
             x: enemy.x,
@@ -925,6 +1007,8 @@ export class CombatSystem {
     enemy: ActiveEnemy,
     b: ActiveBullet,
     encounterSystem: EncounterSystem,
+    upgrades: UpgradeSystem,
+    rng: SeededRandom,
     outcome: CombatUpdateOutcome
   ): void {
     const shieldMul = enemy.shielded ? 0.35 : 1.0;
@@ -989,7 +1073,7 @@ export class CombatSystem {
       }
     }
 
-    // 連鎖電撃（同レーン優先・半径2.6以内）
+    // 既存弾種コアの連鎖放電
     if (b.chainCount > 0) {
       let chains = b.chainCount;
       for (const other of encounterSystem.enemies) {
@@ -1005,7 +1089,59 @@ export class CombatSystem {
       }
     }
 
-    // 分裂弾
+    // スキル1: チェーンライトニング（周囲3〜5体へギザギザ青白電撃アーク連鎖＋痺れ）
+    const chainSkillLv = upgrades.state.rogueSkills.chain_lightning ?? 0;
+    if (chainSkillLv > 0 && !b.isSplitChild) {
+      this.chainHitCounter += 1;
+      const triggerEvery = chainSkillLv >= 2 ? 2 : 3;
+      if (this.chainHitCounter % triggerEvery === 0) {
+        const maxTargets = Math.min(5, 2 + chainSkillLv);
+        const candidates = encounterSystem.enemies
+          .filter((o) => o.id !== enemy.id && o.hp > 0)
+          .map((o) => ({ e: o, dist: Math.hypot(o.x - enemy.x, o.z - enemy.z) }))
+          .filter((item) => item.dist <= 8.5)
+          .sort((a, c) => a.dist - c.dist)
+          .slice(0, maxTargets);
+
+        if (candidates.length > 0) {
+          outcome.lightningTriggered = true;
+          let prevPos = { x: enemy.x, y: enemy.y + 0.9, z: enemy.z };
+          const chainDmg = b.damage * (0.65 + chainSkillLv * 0.14);
+          for (const item of candidates) {
+            const target = item.e;
+            target.hp -= chainDmg;
+            target.hitFlash = 1.0;
+            target.slowTimer = Math.max(target.slowTimer, 0.95);
+            target.slowRatio = Math.max(target.slowRatio, 0.45);
+            const endPos = { x: target.x, y: target.y + 0.9, z: target.z };
+
+            const pts: Array<{ x: number; y: number; z: number }> = [];
+            for (let s = 0; s <= 4; s++) {
+              const t = s / 4;
+              const jag = s === 0 || s === 4 ? 0 : (rng.next() - 0.5) * 0.85;
+              const jagY = s === 0 || s === 4 ? 0 : (rng.next() - 0.5) * 0.45;
+              pts.push({
+                x: prevPos.x + (endPos.x - prevPos.x) * t + jag,
+                y: prevPos.y + (endPos.y - prevPos.y) * t + jagY,
+                z: prevPos.z + (endPos.z - prevPos.z) * t + jag * 0.35,
+              });
+            }
+            outcome.lightningArcs.push({ points: pts, color: '#7dd3fc' });
+            outcome.particleBursts.push({
+              x: endPos.x,
+              y: endPos.y,
+              z: endPos.z,
+              color: '#38bdf8',
+              count: 4,
+              speed: 5.5,
+            });
+            prevPos = endPos;
+          }
+        }
+      }
+    }
+
+    // 既存弾種コアの分裂弾
     if (b.hasSplit && !b.isSplitChild) {
       for (const dir of [-1, 1]) {
         this.pushBullet({
@@ -1023,6 +1159,302 @@ export class CombatSystem {
         });
       }
     }
+
+    // スキル4: スプリット・リコシェ（命中時に2〜3方向へ高速分裂跳弾）
+    const ricochetLv = upgrades.state.rogueSkills.split_ricochet ?? 0;
+    if (ricochetLv > 0 && !b.isSplitChild && this.ricochetSpawnedThisFrame < 12) {
+      const splitCount = ricochetLv >= 2 ? 3 : 2;
+      const nearby = encounterSystem.enemies
+        .filter((o) => o.id !== enemy.id && o.hp > 0)
+        .map((o) => ({ e: o, d: Math.hypot(o.x - enemy.x, o.z - enemy.z) }))
+        .filter((x) => x.d <= 14)
+        .sort((a, c) => a.d - c.d);
+      const speed = 58;
+      for (let i = 0; i < splitCount; i++) {
+        this.ricochetSpawnedThisFrame++;
+        const target = nearby[i]?.e;
+        let vx = 0;
+        let vz = -speed;
+        if (target) {
+          const dx = target.x - enemy.x;
+          const dz = target.z - enemy.z;
+          const len = Math.max(0.1, Math.hypot(dx, dz));
+          vx = (dx / len) * speed;
+          vz = (dz / len) * speed;
+        } else {
+          const angleDeg =
+            splitCount === 2 ? (i === 0 ? -32 : 32) : i === 0 ? -42 : i === 1 ? 0 : 42;
+          const rad = (angleDeg * Math.PI) / 180;
+          vx = Math.sin(rad) * speed;
+          vz = -Math.cos(rad) * speed;
+        }
+        this.pushBullet({
+          ...b,
+          x: enemy.x,
+          y: 0.9,
+          z: enemy.z,
+          vx,
+          vz,
+          damage: b.damage * (0.48 + ricochetLv * 0.08),
+          remainingRange: 18,
+          maxRange: 18,
+          pierceLeft: ricochetLv >= 4 ? 1 : 0,
+          hitIds: new Set([enemy.id]),
+          color: i % 2 === 0 ? '#4ade80' : '#f472b6',
+          scale: 0.85,
+          isBeam: true,
+          isSplitChild: true,
+          boomerang: false,
+          helixAmp: 0,
+        });
+      }
+    }
+  }
+
+  private updateRogueSkills(
+    dt: number,
+    playerX: number,
+    captainScaleMult: number,
+    stats: ReturnType<CombatSystem['computeStats']>,
+    upgrades: UpgradeSystem,
+    encounterSystem: EncounterSystem,
+    bossSystem: BossSystem,
+    rng: SeededRandom,
+    outcome: CombatUpdateOutcome
+  ): void {
+    const baseSkillDmg = 26 * (stats.damagePct / 100);
+
+    // スキル2: ホーミング・マイクロミサイル一斉射（8連装）
+    const missileLv = upgrades.state.rogueSkills.homing_missiles ?? 0;
+    if (missileLv > 0) {
+      this.missileSalvoTimer -= dt;
+      const hasTarget = encounterSystem.enemies.length > 0 || bossSystem.activeBoss !== null;
+      if (this.missileSalvoTimer <= 0 && hasTarget) {
+        this.missileSalvoTimer = Math.max(2.0, 3.8 - (missileLv - 1) * 0.4);
+        const count = 8 + Math.min(4, missileLv - 1);
+        const missileDmg = baseSkillDmg * (1.25 + (missileLv - 1) * 0.25);
+        for (let i = 0; i < count; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const spread = 5.5 + (i % 4) * 2.1;
+          const poolTargets = encounterSystem.enemies.filter((e) => e.hp > 0);
+          const pickEnemy =
+            poolTargets.length > 0 ? poolTargets[i % poolTargets.length] : null;
+          this.activeMissiles.push({
+            x: playerX + side * 0.48 * captainScaleMult,
+            y: 1.45 * captainScaleMult,
+            z: 0.15,
+            vx: side * spread + (rng.next() - 0.5) * 1.6,
+            vy: 9.5 + (i % 3) * 1.8,
+            vz: -7.5 - (i % 4) * 1.6,
+            age: 0,
+            damage: missileDmg,
+            targetId: pickEnemy ? pickEnemy.id : null,
+            targetBoss: !pickEnemy && bossSystem.activeBoss !== null,
+            color: i % 2 === 0 ? '#fb923c' : '#fde047',
+          });
+        }
+        outcome.missilesLaunched = count;
+      }
+    }
+
+    // 飛行中ミサイル更新
+    if (this.activeMissiles.length > 0) {
+      const nextMissiles: ActiveHomingMissile[] = [];
+      for (const m of this.activeMissiles) {
+        m.age += dt;
+        let tx = m.x;
+        let ty = 0.8;
+        let tz = m.z - 12;
+        let hasValidTarget = false;
+
+        if (m.targetId !== null) {
+          const found = encounterSystem.enemies.find((e) => e.id === m.targetId && e.hp > 0);
+          if (found) {
+            tx = found.x;
+            ty = found.y + 0.8;
+            tz = found.z;
+            hasValidTarget = true;
+          }
+        }
+        if (!hasValidTarget && encounterSystem.enemies.length > 0) {
+          let best = encounterSystem.enemies[0];
+          let bestD = Infinity;
+          for (const e of encounterSystem.enemies) {
+            const d = Math.hypot(e.x - m.x, e.z - m.z);
+            if (d < bestD) {
+              bestD = d;
+              best = e;
+            }
+          }
+          m.targetId = best.id;
+          tx = best.x;
+          ty = best.y + 0.8;
+          tz = best.z;
+          hasValidTarget = true;
+        } else if (!hasValidTarget && bossSystem.activeBoss) {
+          m.targetBoss = true;
+          tx = bossSystem.activeBoss.x;
+          ty = 1.6;
+          tz = bossSystem.activeBoss.z;
+          hasValidTarget = true;
+        }
+
+        if (m.age < 0.28) {
+          // 打ち上げ上昇フェーズ
+          m.vy -= 12 * dt;
+        } else if (hasValidTarget) {
+          const dx = tx - m.x;
+          const dy = ty - m.y;
+          const dz = tz - m.z;
+          const len = Math.max(0.1, Math.hypot(dx, dy, dz));
+          const speed = 38;
+          const steer = 10.5 * dt;
+          m.vx += ((dx / len) * speed - m.vx) * Math.min(1, steer);
+          m.vy += ((dy / len) * speed - m.vy) * Math.min(1, steer);
+          m.vz += ((dz / len) * speed - m.vz) * Math.min(1, steer);
+        }
+
+        m.x += m.vx * dt;
+        m.y = Math.max(0.2, m.y + m.vy * dt);
+        m.z += m.vz * dt;
+
+        const hitDist = hasValidTarget ? Math.hypot(tx - m.x, ty - m.y, tz - m.z) : 999;
+        if (hitDist <= 1.55 || (m.age >= 0.35 && m.y <= 0.35)) {
+          // 着弾範囲爆発
+          for (const e of encounterSystem.enemies) {
+            if (Math.hypot(e.x - m.x, e.z - m.z) <= 2.4) {
+              e.hp -= m.damage;
+              e.hitFlash = 1.0;
+              e.hitBounce = 0.8;
+            }
+          }
+          if (bossSystem.activeBoss && Math.hypot(bossSystem.activeBoss.x - m.x, bossSystem.activeBoss.z - m.z) <= 4.2) {
+            bossSystem.applyDamage(m.x, m.damage * 0.9, true);
+          }
+          outcome.particleBursts.push({
+            x: m.x,
+            y: Math.max(0.6, m.y),
+            z: m.z,
+            color: '#fb923c',
+            count: 7,
+            speed: 6.5,
+          });
+          outcome.shockwaves.push({
+            x: m.x,
+            z: m.z,
+            color: '#fb923c',
+            maxRadius: 2.2,
+          });
+          continue;
+        }
+        if (m.age < 3.2 && m.z > -75 && m.z < 10) {
+          nextMissiles.push(m);
+        }
+      }
+      this.activeMissiles = nextMissiles;
+    }
+
+    // スキル3: オービタル・レーザー（最高HP敵へ垂直レーザー＋多段ヒット＋クレーター）
+    const orbitalLv = upgrades.state.rogueSkills.orbital_laser ?? 0;
+    if (orbitalLv > 0) {
+      this.orbitalLaserTimer -= dt;
+      if (this.orbitalLaserTimer <= 0) {
+        let targetPos: { x: number; z: number } | null = null;
+        if (encounterSystem.enemies.length > 0) {
+          let highest = encounterSystem.enemies[0];
+          for (const e of encounterSystem.enemies) {
+            if (e.z >= -48 && e.z <= -2 && e.hp > highest.hp) {
+              highest = e;
+            }
+          }
+          if (highest.z >= -48 && highest.z <= -2) {
+            targetPos = { x: highest.x, z: highest.z };
+          }
+        }
+        if (!targetPos && bossSystem.activeBoss) {
+          targetPos = { x: bossSystem.activeBoss.x, z: bossSystem.activeBoss.z };
+        }
+        if (targetPos) {
+          this.orbitalLaserTimer = Math.max(2.6, 4.8 - (orbitalLv - 1) * 0.5);
+          this.activeOrbitalLasers.push({
+            x: targetPos.x,
+            z: targetPos.z,
+            radius: 2.4 + (orbitalLv - 1) * 0.25,
+            life: 0,
+            maxLife: 0.85,
+            tickTimer: 0,
+            damagePerTick: baseSkillDmg * (1.1 + (orbitalLv - 1) * 0.28),
+            color: '#e879f9',
+          });
+          outcome.orbitalLaserFired = true;
+          outcome.shockwaves.push({
+            x: targetPos.x,
+            z: targetPos.z,
+            color: '#e879f9',
+            maxRadius: 3.0,
+          });
+        }
+      }
+    }
+
+    if (this.activeOrbitalLasers.length > 0) {
+      const nextLasers: ActiveOrbitalLaser[] = [];
+      for (const laser of this.activeOrbitalLasers) {
+        laser.life += dt;
+        laser.tickTimer -= dt;
+        if (laser.tickTimer <= 0) {
+          laser.tickTimer = 0.17;
+          for (const e of encounterSystem.enemies) {
+            if (Math.hypot(e.x - laser.x, e.z - laser.z) <= laser.radius) {
+              e.hp -= laser.damagePerTick;
+              e.hitFlash = 1.0;
+              e.hitBounce = 0.7;
+            }
+          }
+          if (
+            bossSystem.activeBoss &&
+            Math.hypot(bossSystem.activeBoss.x - laser.x, bossSystem.activeBoss.z - laser.z) <=
+              laser.radius + 2.2
+          ) {
+            bossSystem.applyDamage(laser.x, laser.damagePerTick * 0.9, true);
+          }
+          outcome.particleBursts.push({
+            x: laser.x,
+            y: 0.5,
+            z: laser.z,
+            color: '#f0abfc',
+            count: 6,
+            speed: 7.5,
+          });
+        }
+        if (laser.life < laser.maxLife) {
+          nextLasers.push(laser);
+        }
+      }
+      this.activeOrbitalLasers = nextLasers;
+    }
+  }
+
+  getHomingMissileSnapshots(): HomingMissileSnapshot[] {
+    return this.activeMissiles.map((m) => ({
+      x: m.x,
+      y: m.y,
+      z: m.z,
+      vx: m.vx,
+      vy: m.vy,
+      vz: m.vz,
+      color: m.color,
+    }));
+  }
+
+  getOrbitalLaserSnapshots(): OrbitalLaserSnapshot[] {
+    return this.activeOrbitalLasers.map((l) => ({
+      x: l.x,
+      z: l.z,
+      radius: l.radius,
+      intensity: Math.max(0, 1 - l.life / l.maxLife),
+      color: l.color,
+    }));
   }
 
   private updateAutonomousUnits(

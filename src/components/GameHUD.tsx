@@ -75,6 +75,11 @@ export function GameHUD() {
           <div className="hud-panel hud-cut-tr flex items-center gap-2 px-2 py-1.5 sm:min-w-[235px] sm:px-2.5 sm:py-2">
             <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-sky-400/60 bg-gradient-to-b from-slate-800 to-slate-950 shadow sm:h-11 sm:w-11">
               <CaptainAvatarIcon className="h-8 w-8 sm:h-10 sm:w-10" />
+              {hud.captainEvolutionTier > 0 && (
+                <span className="absolute -top-1.5 -left-1.5 rounded border border-amber-200/80 bg-gradient-to-r from-cyan-500 to-amber-400 px-1 text-[8px] font-black leading-tight text-slate-950 shadow">
+                  MK-{hud.captainEvolutionTier + 1}
+                </span>
+              )}
               {hud.soldiersCount > 0 && (
                 <span className="absolute -bottom-1 -right-1 rounded border border-amber-300/80 bg-slate-950 px-1 text-[9px] font-black leading-tight text-amber-300 shadow">
                   ×{hud.soldiersCount}
@@ -268,6 +273,18 @@ export function GameHUD() {
               {hud.feverActive ? `${hud.feverRemaining.toFixed(1)}s` : `${hud.feverGauge}%`}
             </span>
           </div>
+
+          {hud.activeMutator && (
+            <div
+              className="hud-panel flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[9px] font-black shadow sm:text-[10px]"
+              style={{ borderColor: hud.activeMutator.accentColor }}
+            >
+              <span style={{ color: hud.activeMutator.accentColor }}>
+                変異: {hud.activeMutator.name}
+              </span>
+              <span className="text-slate-200">({hud.activeMutator.shortEffect})</span>
+            </div>
+          )}
         </div>
 
         {/* 右上: スコア・音量・一時停止・威力/射速/射程・フローティングトースト */}
@@ -436,6 +453,26 @@ export function GameHUD() {
                     </span>
                   </div>
                 ))}
+
+              {hud.rogueSkills.map((sk) => (
+                <div
+                  key={sk.id}
+                  title={`${sk.name} Lv.${sk.level}`}
+                  className="hud-panel relative flex h-11 w-14 flex-col items-center justify-center rounded border px-1 sm:h-12 sm:w-16"
+                  style={{ borderColor: sk.accentColor }}
+                >
+                  <Zap className="h-4 w-4 sm:h-4.5 sm:w-4.5" style={{ color: sk.accentColor }} />
+                  <span className="mt-0.5 max-w-full truncate text-[8px] font-black text-white">
+                    {sk.name.slice(0, 5)}
+                  </span>
+                  <span
+                    className="absolute top-0.5 right-0.5 font-mono text-[8px] font-black"
+                    style={{ color: sk.accentColor }}
+                  >
+                    Lv.{sk.level}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
 

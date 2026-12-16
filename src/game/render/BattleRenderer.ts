@@ -105,6 +105,24 @@ interface SoldierPoolItem {
   baseHeadMat: THREE.Material;
 }
 
+interface LightningArcItem {
+  active: boolean;
+  outerLine: THREE.Line;
+  coreLine: THREE.Line;
+  outerMat: THREE.LineBasicMaterial;
+  coreMat: THREE.LineBasicMaterial;
+  life: number;
+  maxLife: number;
+}
+
+interface OrbitalLaserMeshItem {
+  group: THREE.Group;
+  outerMat: THREE.MeshBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+  ringMesh: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+}
+
 interface BossEmissiveTarget {
   mat: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
@@ -182,6 +200,20 @@ export class BattleRenderer {
   private captainEvo1!: THREE.Object3D;
   private captainEvo2!: THREE.Object3D;
   private captainEvo3!: THREE.Object3D;
+  private captainEvoRig!: THREE.Group;
+  private evoRigTier1!: THREE.Group;
+  private evoRigTier2!: THREE.Group;
+  private evoRigTier3!: THREE.Group;
+  private evoThrusterFlames: THREE.Mesh[] = [];
+  private evoFootRing!: THREE.Mesh;
+  private evoWingsLeft: THREE.Mesh[] = [];
+  private evoWingsRight: THREE.Mesh[] = [];
+  private evoWingMats: THREE.MeshBasicMaterial[] = [];
+  private evoOrbitBits: THREE.Group[] = [];
+  private evoHaloGroup!: THREE.Group;
+  private lastCaptainEvoTier = 0;
+  private evoBounceTimer = 0;
+  private captainScaleMult = 1.0;
   private captainIsGlb = false;
   private currentPrimaryId = 'primary_blue_falcon';
   private markerSprite!: THREE.Sprite;
@@ -201,7 +233,11 @@ export class BattleRenderer {
   private sharedUnitAssets!: SharedUnitAssets;
   private bulletCoreInstanced!: THREE.InstancedMesh;
   private bulletGlowInstanced!: THREE.InstancedMesh;
+  private missileCoreInstanced!: THREE.InstancedMesh;
+  private missileGlowInstanced!: THREE.InstancedMesh;
   private orbInstanced!: THREE.InstancedMesh;
+  private lightningPool: LightningArcItem[] = [];
+  private orbitalLaserPool: OrbitalLaserMeshItem[] = [];
   private enemyPool = new Map<number, EnemyModelInstance>();
   private enemyFreePool = new Map<EnemyVisualKind, EnemyModelInstance[]>();
   private soldierPool: SoldierPoolItem[] = [];
@@ -595,6 +631,7 @@ export class BattleRenderer {
     this.captainEvo3 = cap.evoTier3;
     this.captainGroup.scale.setScalar(0.76);
     this.scene.add(this.captainGroup);
+    this.setupCaptainEvolutionRig();
 
     // 頭上「YOU」マーカー
     this.markerMat = new THREE.SpriteMaterial({
@@ -724,6 +761,115 @@ export class BattleRenderer {
       120
     );
     this.initInstancedMesh(this.orbInstanced);
+
+    // ホーミング・マイクロミサイル InstancedMesh（最大48発・lookAt向けに+Z先端）
+    const missileCoreGeo = new THREE.ConeGeometry(0.11, 0.56, 6);
+    missileCoreGeo.rotateX(Math.PI / 2);
+    this.missileCoreInstanced = new THREE.InstancedMesh(
+      missileCoreGeo,
+      new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+      48
+    );
+    this.initInstancedMesh(this.missileCoreInstanced);
+
+    const missileGlowGeo = new THREE.ConeGeometry(0.19, 0.85, 6);
+    missileGlowGeo.rotateX(Math.PI / 2);
+    this.missileGlowInstanced = new THREE.InstancedMesh(
+      missileGlowGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+      48
+    );
+    this.initInstancedMesh(this.missileGlowInstanced);
+
+    // チェーンライトニング電撃アークプール（最大24本）
+    for (let i = 0; i < 24; i++) {
+      const dummyGeo1 = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(),
+        new THREE.Vector3(0, 0, -1),
+      ]);
+      const dummyGeo2 = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(),
+        new THREE.Vector3(0, 0, -1),
+      ]);
+      const outerMat = new THREE.LineBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const coreMat = new THREE.LineBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const outerLine = new THREE.Line(dummyGeo1, outerMat);
+      const coreLine = new THREE.Line(dummyGeo2, coreMat);
+      outerLine.visible = false;
+      coreLine.visible = false;
+      outerLine.frustumCulled = false;
+      coreLine.frustumCulled = false;
+      this.scene.add(outerLine, coreLine);
+      this.lightningPool.push({
+        active: false,
+        outerLine,
+        coreLine,
+        outerMat,
+        coreMat,
+        life: 0,
+        maxLife: 0.18,
+      });
+    }
+
+    // オービタル・レーザー（衛星軌道垂直ビーム＋クレーターリング・最大4本）
+    const orbOuterGeo = new THREE.CylinderGeometry(0.85, 1.0, 32, 16, 1, true);
+    const orbCoreGeo = new THREE.CylinderGeometry(0.32, 0.38, 32, 12);
+    const orbRingGeo = new THREE.RingGeometry(0.95, 1.45, 28);
+    for (let i = 0; i < 4; i++) {
+      const group = new THREE.Group();
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: '#e879f9',
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#f0abfc',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const outerMesh = new THREE.Mesh(orbOuterGeo, outerMat);
+      outerMesh.position.y = 16;
+      const coreMesh = new THREE.Mesh(orbCoreGeo, coreMat);
+      coreMesh.position.y = 16;
+      const ringMesh = new THREE.Mesh(orbRingGeo, ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.y = 0.08;
+      group.add(outerMesh, coreMesh, ringMesh);
+      group.visible = false;
+      this.scene.add(group);
+      this.orbitalLaserPool.push({ group, outerMat, coreMat, ringMesh, ringMat });
+    }
 
     // ボス金色弱点ターゲットリング
     this.bossWeakPointGroup = new THREE.Group();
@@ -1034,12 +1180,32 @@ export class BattleRenderer {
       this.captainGroup.rotation.x = isMovingBattle ? recoil * 0.08 : 0;
     }
     const tier = snap.cameraMode === 'battle' ? snap.captainEvolutionTier : 0;
+    if (tier > this.lastCaptainEvoTier && snap.cameraMode === 'battle') {
+      this.evoBounceTimer = 0.56;
+    }
+    this.lastCaptainEvoTier = tier;
+
+    const targetMult = [1.0, 1.22, 1.45, 1.7][tier] ?? 1.0;
+    if (this.evoBounceTimer > 0) {
+      this.evoBounceTimer = Math.max(0, this.evoBounceTimer - dt);
+      const p = 1 - this.evoBounceTimer / 0.56;
+      // 目標倍率の1.15倍へ一気に膨張してから減衰着地するスプリングバウンス
+      const overshoot = p < 0.35 ? (p / 0.35) * 0.16 : 0.16 * Math.cos(((p - 0.35) / 0.65) * Math.PI * 1.5) * (1 - p);
+      this.captainScaleMult += (targetMult * (1 + overshoot) - this.captainScaleMult) * Math.min(1, dt * 22);
+    } else {
+      this.captainScaleMult += (targetMult - this.captainScaleMult) * Math.min(1, dt * 10);
+    }
+
+    const baseCaptainScale = this.captainIsGlb ? 0.8 : 0.76;
+    const effectiveScale = baseCaptainScale * this.captainScaleMult;
+
     this.captainEvo1.visible = tier >= 1;
     this.captainEvo2.visible = tier >= 2;
     this.captainEvo3.visible = tier >= 3;
-    this.captainGroup.scale.setScalar(
-      this.captainIsGlb ? 0.8 + tier * 0.03 : 0.76 + tier * 0.03
-    );
+    this.captainGroup.scale.setScalar(effectiveScale);
+
+    // 進化プロシージャル発光リグの追従＆アニメーション
+    this.updateCaptainEvolutionRig(dt, snap, tier, effectiveScale, capBob);
     this.captainLeftLeg.rotation.x = stride * 0.55;
     this.captainRightLeg.rotation.x = -stride * 0.55;
     this.captainLeftArm.rotation.x = isMovingBattle ? -0.68 - stride * 0.08 : -stride * 0.35;
@@ -1077,7 +1243,12 @@ export class BattleRenderer {
     }
 
     this.markerSprite.visible = snap.cameraMode === 'battle';
-    this.markerSprite.position.set(snap.playerX, 1.75 + Math.sin(snap.time * 4) * 0.06, 0);
+    this.markerSprite.position.set(
+      snap.playerX,
+      1.75 * (0.35 + 0.65 * this.captainScaleMult) + Math.sin(snap.time * 4) * 0.06,
+      0
+    );
+    // 当たり判定リングは進化してもTier 0サイズ固定（1.12）
     this.hitboxMesh.visible = snap.cameraMode === 'battle';
     this.hitboxMesh.position.set(snap.playerX, 0.04, 0);
 
@@ -1237,9 +1408,16 @@ export class BattleRenderer {
         this.enemyPool.set(e.id, inst);
       }
 
-      const hover = e.kind === 'drone' ? Math.sin(snap.time * 6 + e.id) * 0.25 : 0;
-      const spiderHop = e.kind === 'spider' ? Math.abs(Math.sin(snap.time * 12 + e.id)) * 0.28 : 0;
-      const isStatic = e.kind === 'drone' || e.kind === 'barricade' || e.kind === 'barrel';
+    const hover =
+      e.kind === 'drone' || e.kind === 'golden_drone'
+        ? Math.sin(snap.time * 6 + e.id) * 0.25
+        : 0;
+    const spiderHop = e.kind === 'spider' ? Math.abs(Math.sin(snap.time * 12 + e.id)) * 0.28 : 0;
+    const isStatic =
+      e.kind === 'drone' ||
+      e.kind === 'golden_drone' ||
+      e.kind === 'barricade' ||
+      e.kind === 'barrel';
       const walkPhase = snap.time * 9 + e.id * 0.7;
       const walkBob = isStatic || e.kind === 'spider' ? 0 : Math.abs(Math.cos(walkPhase)) * 0.06;
       const swing = isStatic ? 0 : Math.sin(walkPhase) * 0.5;
@@ -1366,7 +1544,9 @@ export class BattleRenderer {
       this.bomberGroup.position.set(Math.sin(snap.time * 4) * 1.2, 8.5, z);
     }
 
-    // パーティクル＆衝撃波＆X字ヒット閃光＆着弾柱＆ポップアップ更新
+    // パーティクル＆衝撃波＆X字ヒット閃光＆着弾柱＆電撃＆ミサイル＆オービタル＆ポップアップ更新
+    this.updateHomingMissilesAndOrbitals(snap);
+    this.updateLightningArcs(dt, snap);
     this.updateParticles(dt, snap);
     this.updateShockwavesAndCrosses(dt, snap);
     this.updateImpactPillars(dt, snap);
@@ -1487,15 +1667,21 @@ export class BattleRenderer {
       bundle.group.position.set(g.x + shakeX, 0, g.z);
 
       const frameColor =
-        g.visualType === 'jackpot'
-          ? '#facc15'
-          : g.visualType === 'red'
-            ? '#ef4444'
-            : g.visualType === 'green' || g.visualType === 'subweapon'
-              ? '#10b981'
-              : g.visualType === 'summon'
-                ? '#f97316'
-                : '#38bdf8';
+        g.visualType === 'mystery'
+          ? snap.time % 0.5 < 0.25
+            ? '#c084fc'
+            : '#facc15'
+          : g.visualType === 'skill'
+            ? '#e879f9'
+            : g.visualType === 'jackpot'
+              ? '#facc15'
+              : g.visualType === 'red'
+                ? '#ef4444'
+                : g.visualType === 'green' || g.visualType === 'subweapon'
+                  ? '#10b981'
+                  : g.visualType === 'summon'
+                    ? '#f97316'
+                    : '#38bdf8';
 
       if (g.hitFlash > 0.2) {
         bundle.frameMat.color.set('#fde047');
@@ -2607,6 +2793,340 @@ export class BattleRenderer {
         1
       );
       p.mat.opacity = t > 0.35 ? Math.max(0, 1 - (t - 0.35) / 0.65) : 1;
+    }
+  }
+
+  private setupCaptainEvolutionRig(): void {
+    this.captainEvoRig = new THREE.Group();
+
+    const shoulderArmorMat = new THREE.MeshStandardMaterial({
+      color: '#0f172a',
+      emissive: '#22d3ee',
+      emissiveIntensity: 1.05,
+      metalness: 0.72,
+      roughness: 0.25,
+    });
+    const thrusterBodyMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      metalness: 0.75,
+      roughness: 0.3,
+    });
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // Tier 1: シアンエネルギー肩アーマー ＋ 背面ツインスラスター＆噴射炎 ＋ 足元回転リング
+    this.evoRigTier1 = new THREE.Group();
+    for (const side of [-1, 1] as const) {
+      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.48), shoulderArmorMat);
+      shoulder.position.set(side * 0.58, 1.08, -0.02);
+      shoulder.rotation.z = side * -0.26;
+      this.evoRigTier1.add(shoulder);
+
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.48, 8), thrusterBodyMat);
+      pod.rotation.x = 0.55;
+      pod.position.set(side * 0.24, 0.98, 0.36);
+      this.evoRigTier1.add(pod);
+
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.65, 8), flameMat);
+      flame.rotation.x = Math.PI / 2 + 0.55;
+      flame.position.set(side * 0.24, 0.84, 0.66);
+      this.evoRigTier1.add(flame);
+      this.evoThrusterFlames.push(flame);
+    }
+    this.evoFootRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.66, 0.82, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#22d3ee',
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.evoFootRing.rotation.x = -Math.PI / 2;
+    this.evoFootRing.position.y = 0.05;
+    this.evoRigTier1.add(this.evoFootRing);
+    this.evoRigTier1.visible = false;
+    this.captainEvoRig.add(this.evoRigTier1);
+
+    // Tier 2: 背部V字大型エネルギーウイング（加算合成）＋ 浮遊ビット2基
+    this.evoRigTier2 = new THREE.Group();
+    const wingUpperGeo = new THREE.BoxGeometry(1.18, 0.32, 0.07);
+    const wingLowerGeo = new THREE.BoxGeometry(0.86, 0.22, 0.06);
+    for (const side of [-1, 1] as const) {
+      const m1 = new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.84,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const m2 = new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.evoWingMats.push(m1, m2);
+
+      const wUpper = new THREE.Mesh(wingUpperGeo, m1);
+      wUpper.position.set(side * 0.78, 1.38, 0.34);
+      wUpper.rotation.z = side * 0.42;
+      wUpper.rotation.y = side * -0.22;
+
+      const wLower = new THREE.Mesh(wingLowerGeo, m2);
+      wLower.position.set(side * 0.64, 1.05, 0.36);
+      wLower.rotation.z = side * 0.16;
+      wLower.rotation.y = side * -0.18;
+
+      this.evoRigTier2.add(wUpper, wLower);
+      if (side < 0) this.evoWingsLeft.push(wUpper, wLower);
+      else this.evoWingsRight.push(wUpper, wLower);
+    }
+
+    const bitCoreGeo = new THREE.OctahedronGeometry(0.15, 0);
+    const bitMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+    for (let i = 0; i < 4; i++) {
+      const bit = new THREE.Group();
+      const bMesh = new THREE.Mesh(bitCoreGeo, bitMat);
+      const bRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.22, 0.03, 6, 16),
+        new THREE.MeshBasicMaterial({
+          color: '#facc15',
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      bit.add(bMesh, bRing);
+      bit.visible = false;
+      this.evoOrbitBits.push(bit);
+      if (i < 2) this.evoRigTier2.add(bit);
+    }
+    this.evoRigTier2.visible = false;
+    this.captainEvoRig.add(this.evoRigTier2);
+
+    // Tier 3: 背後の大型光輪（ヘイロー）＋ 追加浮遊ビット2基（計4基）＋ 高輝度オーラ
+    this.evoRigTier3 = new THREE.Group();
+    this.evoHaloGroup = new THREE.Group();
+    this.evoHaloGroup.position.set(0, 1.32, 0.42);
+    const haloOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.045, 8, 36),
+      new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const haloInner = new THREE.Mesh(
+      new THREE.TorusGeometry(0.68, 0.035, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: '#e879f9',
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.evoHaloGroup.add(haloOuter, haloInner);
+    this.evoRigTier3.add(this.evoHaloGroup);
+    if (this.evoOrbitBits[2]) this.evoRigTier3.add(this.evoOrbitBits[2]);
+    if (this.evoOrbitBits[3]) this.evoRigTier3.add(this.evoOrbitBits[3]);
+    this.evoRigTier3.visible = false;
+    this.captainEvoRig.add(this.evoRigTier3);
+
+    this.scene.add(this.captainEvoRig);
+  }
+
+  private updateCaptainEvolutionRig(
+    dt: number,
+    snap: FrameSnapshot,
+    tier: 0 | 1 | 2 | 3,
+    effectiveScale: number,
+    capBob: number
+  ): void {
+    const show = snap.cameraMode === 'battle' && tier >= 1;
+    this.captainEvoRig.visible = show;
+    if (!show) return;
+
+    this.captainEvoRig.position.set(snap.playerX, capBob, 0);
+    this.captainEvoRig.rotation.copy(this.captainGroup.rotation);
+    this.captainEvoRig.scale.setScalar(effectiveScale);
+
+    this.evoRigTier1.visible = tier >= 1;
+    this.evoRigTier2.visible = tier >= 2;
+    this.evoRigTier3.visible = tier >= 3;
+
+    // 噴射炎＆足元リング
+    for (let i = 0; i < this.evoThrusterFlames.length; i++) {
+      const f = this.evoThrusterFlames[i];
+      const pulse = 0.82 + Math.sin(snap.time * 32 + i) * 0.28;
+      f.scale.set(1, pulse, 1);
+    }
+    this.evoFootRing.rotation.z = snap.time * 2.8;
+    // 足元リングは極端に大きくならないよう逆補正
+    const invRing = 1 / Math.max(1, this.captainScaleMult * 0.72);
+    this.evoFootRing.scale.setScalar(invRing);
+
+    // 進化ウイング羽ばたき＆Tier3プラズマ色変化
+    if (tier >= 2) {
+      const flap = Math.sin(snap.time * 5.2) * 0.14;
+      for (const w of this.evoWingsLeft) w.rotation.y = 0.22 + flap;
+      for (const w of this.evoWingsRight) w.rotation.y = -0.22 - flap;
+      if (tier >= 3) {
+        const hue = (snap.time * 0.35) % 1;
+        this.tmpColor.setHSL(0.11 + Math.sin(hue * Math.PI * 2) * 0.08, 0.95, 0.62);
+        this.evoWingMats[0]?.color.copy(this.tmpColor);
+        this.evoWingMats[2]?.color.copy(this.tmpColor);
+        this.tmpColor.setHSL((0.82 + hue) % 1, 0.92, 0.68);
+        this.evoWingMats[1]?.color.copy(this.tmpColor);
+        this.evoWingMats[3]?.color.copy(this.tmpColor);
+      } else {
+        this.evoWingMats[0]?.color.set('#38bdf8');
+        this.evoWingMats[2]?.color.set('#38bdf8');
+        this.evoWingMats[1]?.color.set('#fde047');
+        this.evoWingMats[3]?.color.set('#fde047');
+      }
+
+      const activeBits = tier >= 3 ? 4 : 2;
+      for (let i = 0; i < this.evoOrbitBits.length; i++) {
+        const bit = this.evoOrbitBits[i];
+        bit.visible = i < activeBits;
+        if (!bit.visible) continue;
+        const ang = snap.time * 2.8 + (i * Math.PI * 2) / activeBits;
+        bit.position.set(
+          Math.cos(ang) * 1.12,
+          1.22 + Math.sin(ang * 2) * 0.22,
+          Math.sin(ang) * 0.65
+        );
+        bit.rotation.y = -ang;
+        bit.rotation.x = snap.time * 4;
+      }
+    }
+
+    // Tier 3 光輪回転＆上昇エネルギーオーラ粒子
+    if (tier >= 3) {
+      this.evoHaloGroup.rotation.z = snap.time * 1.9;
+      if (Math.random() < Math.min(0.45, dt * 18)) {
+        const slot = this.particles.find((p) => !p.active);
+        if (slot) {
+          slot.active = true;
+          slot.life = 0;
+          slot.maxLife = 0.45;
+          slot.x = snap.playerX + (Math.random() - 0.5) * 1.1;
+          slot.y = 0.25 + Math.random() * 0.4;
+          slot.z = (Math.random() - 0.5) * 0.7;
+          slot.vx = (Math.random() - 0.5) * 0.8;
+          slot.vy = 5.5 + Math.random() * 3.5;
+          slot.vz = (Math.random() - 0.5) * 0.8;
+          slot.size = 0.11;
+          slot.color.set(Math.random() < 0.5 ? '#facc15' : '#38bdf8');
+        }
+      }
+    }
+  }
+
+  private updateHomingMissilesAndOrbitals(snap: FrameSnapshot): void {
+    const mCount = Math.min(48, snap.homingMissiles.length);
+    this.missileCoreInstanced.count = mCount;
+    this.missileGlowInstanced.count = mCount;
+    for (let i = 0; i < mCount; i++) {
+      const m = snap.homingMissiles[i];
+      this.dummy.position.set(m.x, m.y, m.z);
+      this.dummy.lookAt(m.x + m.vx, m.y + m.vy, m.z + m.vz);
+      this.dummy.scale.setScalar(1.0);
+      this.dummy.updateMatrix();
+      this.missileCoreInstanced.setMatrixAt(i, this.dummy.matrix);
+      this.missileGlowInstanced.setMatrixAt(i, this.dummy.matrix);
+      this.tmpColor.set(m.color);
+      this.missileGlowInstanced.setColorAt(i, this.tmpColor);
+
+      if (Math.random() < 0.35) {
+        const slot = this.particles.find((p) => !p.active);
+        if (slot) {
+          slot.active = true;
+          slot.life = 0;
+          slot.maxLife = 0.24;
+          slot.x = m.x;
+          slot.y = m.y;
+          slot.z = m.z;
+          slot.vx = (Math.random() - 0.5) * 1.5;
+          slot.vy = 1.0;
+          slot.vz = 1.5;
+          slot.size = 0.1;
+          slot.color.set(m.color);
+        }
+      }
+    }
+    this.missileCoreInstanced.instanceMatrix.needsUpdate = true;
+    this.missileGlowInstanced.instanceMatrix.needsUpdate = true;
+    if (this.missileGlowInstanced.instanceColor) {
+      this.missileGlowInstanced.instanceColor.needsUpdate = true;
+    }
+
+    for (let i = 0; i < this.orbitalLaserPool.length; i++) {
+      const poolItem = this.orbitalLaserPool[i];
+      const data = snap.orbitalLasers[i];
+      if (!data) {
+        poolItem.group.visible = false;
+        continue;
+      }
+      poolItem.group.visible = true;
+      poolItem.group.position.set(data.x, 0, data.z);
+      const pulse = 0.82 + Math.sin(snap.time * 42 + i) * 0.2;
+      const wScale = (data.radius / 1.8) * pulse * (0.5 + 0.5 * data.intensity);
+      poolItem.group.scale.set(wScale, 1, wScale);
+      poolItem.outerMat.color.set(data.color);
+      poolItem.outerMat.opacity = 0.62 * data.intensity;
+      poolItem.coreMat.opacity = 0.96 * data.intensity;
+      poolItem.ringMat.opacity = 0.85 * data.intensity;
+      poolItem.ringMesh.rotation.z = snap.time * 6;
+    }
+  }
+
+  private updateLightningArcs(dt: number, snap: FrameSnapshot): void {
+    for (const arc of snap.lightningArcs) {
+      if (arc.points.length < 2) continue;
+      let slot = this.lightningPool.find((l) => !l.active);
+      if (!slot) {
+        slot = this.lightningPool.reduce((oldest, cur) =>
+          cur.life > oldest.life ? cur : oldest
+        );
+      }
+      slot.active = true;
+      slot.life = 0;
+      const vecs = arc.points.map((pt) => new THREE.Vector3(pt.x, pt.y, pt.z));
+      slot.outerLine.geometry.setFromPoints(vecs);
+      slot.coreLine.geometry.setFromPoints(vecs);
+      slot.outerMat.color.set(arc.color);
+      slot.outerMat.opacity = 0.95;
+      slot.coreMat.opacity = 1.0;
+      slot.outerLine.visible = true;
+      slot.coreLine.visible = true;
+    }
+
+    for (const l of this.lightningPool) {
+      if (!l.active) continue;
+      l.life += dt;
+      if (l.life >= l.maxLife) {
+        l.active = false;
+        l.outerLine.visible = false;
+        l.coreLine.visible = false;
+        continue;
+      }
+      const fade = 1 - l.life / l.maxLife;
+      l.outerMat.opacity = 0.95 * fade;
+      l.coreMat.opacity = fade;
     }
   }
 

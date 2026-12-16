@@ -350,6 +350,8 @@ export class TextureFactory {
         subweapon: { bgTop: '#064e3b', bgBot: '#15803d', border: '#4ade80', accent: '#dcfce7' },
         summon: { bgTop: '#431407', bgBot: '#c2410c', border: '#fb923c', accent: '#ffedd5' },
         jackpot: { bgTop: '#451a03', bgBot: '#b45309', border: '#facc15', accent: '#fef08a' },
+        mystery: { bgTop: '#2e1065', bgBot: '#7e22ce', border: '#facc15', accent: '#fef08a' },
+        skill: { bgTop: '#0f172a', bgBot: '#701a75', border: '#e879f9', accent: '#f5d0fe' },
       };
       const palette = colors[visualType];
 
@@ -401,7 +403,8 @@ export class TextureFactory {
       ctx.textBaseline = 'middle';
       ctx.fillText(labelTop, 256, 44);
 
-      const isNumericMain = labelMain.length <= 5 && /^[+\-×÷0-9%]+$/.test(labelMain);
+      const isNumericMain =
+        labelMain === '?' || (labelMain.length <= 5 && /^[+\-×÷0-9%]+$/.test(labelMain));
       const centerY = visualType === 'red' ? 176 : isNumericMain ? 204 : 178;
 
       // 左右強調矢印
@@ -436,6 +439,14 @@ export class TextureFactory {
           ctx.fillStyle = labelTop === '戦術交換' ? '#fda4af' : palette.accent;
           ctx.fillText(labelSub, 256, centerY + 62);
         }
+      }
+      if (visualType === 'mystery' && labelSub) {
+        ctx.font = 'bold 28px sans-serif';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#040812';
+        ctx.strokeText(labelSub, 256, 304);
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(labelSub, 256, 304);
       }
 
       // 下段: 赤ゲート・ジャックポットゲートのみ専用プログレスゲージを描画
