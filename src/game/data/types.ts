@@ -423,6 +423,8 @@ export interface EnemySnapshotItem {
   shielded: boolean;
 }
 
+export type BulletSpriteKind = 'shogun_gold' | 'ashigaru_arrow' | 'slash_gold';
+
 export interface BulletSnapshotItem {
   x: number;
   y: number;
@@ -433,6 +435,7 @@ export interface BulletSnapshotItem {
   scale: number;
   widthScale?: number;
   isBeam?: boolean;
+  spriteKind?: BulletSpriteKind;
 }
 
 export interface HazardSnapshotItem {

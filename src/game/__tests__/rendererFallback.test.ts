@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameSnapshot } from '../data/types';
 import { RendererBridge } from '../render/RendererBridge';
+import { ALL_SPRITE_KEYS, SpriteAtlas } from '../render/SpriteAtlas';
 
 function createMinimalSnapshot(): FrameSnapshot {
   return {
@@ -93,5 +94,17 @@ describe('RendererBridge fallback safety', () => {
     expect(() => bridge.dispose()).not.toThrow();
     expect(children).toHaveLength(0);
     expect(errSpy).toHaveBeenCalled();
+  });
+
+  it('SpriteAtlas はヘッドレス環境でも全23種スプライトのフォールバックテクスチャを例外なく返す', () => {
+    const atlas = new SpriteAtlas('./');
+    expect(() => atlas.preloadAll()).not.toThrow();
+    expect(ALL_SPRITE_KEYS).toHaveLength(23);
+    for (const key of ALL_SPRITE_KEYS) {
+      expect(atlas.getTexture(key)).toBeTruthy();
+      expect(atlas.getAspect(key)).toBeGreaterThan(0);
+    }
+    expect(atlas.getGroundShadowTexture()).toBeTruthy();
+    expect(() => atlas.dispose()).not.toThrow();
   });
 });

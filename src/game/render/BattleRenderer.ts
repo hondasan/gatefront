@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { EQUIPMENT_MAP } from '../data/equipment';
 import { STAGES } from '../data/stages';
 import type {
   BossId,
@@ -11,15 +12,13 @@ import type {
   QualityPreset,
 } from '../data/types';
 import {
-  buildBossModel,
-  buildCaptainModel,
   buildEnemyUnitModel,
   buildEquipmentModel,
-  buildSquadSoldierModel,
   createSharedUnitAssets,
   type EnemyModelInstance,
   type SharedUnitAssets,
 } from '../models/ProceduralModels';
+import { SpriteAtlas, type SpriteKey } from './SpriteAtlas';
 import { TextureFactory } from './TextureFactory';
 
 interface ParticleItem {
@@ -47,10 +46,31 @@ interface ShockwaveItem {
 
 interface HitCrossItem {
   active: boolean;
-  group: THREE.Group;
-  mat: THREE.MeshBasicMaterial;
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
   life: number;
   maxLife: number;
+  baseScale: number;
+}
+
+interface ExplosionSpriteItem {
+  active: boolean;
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  life: number;
+  maxLife: number;
+  maxScale: number;
+}
+
+interface RainArrowItem {
+  active: boolean;
+  mesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
 }
 
 interface FloatingPopupItem {
@@ -94,13 +114,25 @@ interface ImpactPillarItem {
 
 interface SoldierPoolItem {
   root: THREE.Group;
-  leftLeg: THREE.Object3D;
-  rightLeg: THREE.Object3D;
-  bodyMesh: THREE.Mesh;
-  headMesh: THREE.Mesh;
-  gunMesh: THREE.Object3D | null;
-  baseBodyMat: THREE.Material;
-  baseHeadMat: THREE.Material;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  shadow: THREE.Mesh;
+  lastKey: SpriteKey;
+}
+
+interface Enemy2DItem {
+  kind: EnemyVisualKind;
+  is2D: boolean;
+  root: THREE.Group;
+  spriteMesh?: THREE.Mesh;
+  spriteMat?: THREE.MeshBasicMaterial;
+  spriteKey?: SpriteKey;
+  shadowMesh?: THREE.Mesh;
+  scanCone?: THREE.Mesh;
+  auraRing?: THREE.Mesh;
+  hpBarGroup: THREE.Group;
+  hpBarFill: THREE.Mesh;
+  model3D?: EnemyModelInstance;
 }
 
 interface LightningArcItem {
@@ -134,6 +166,9 @@ interface BossVisualBundle {
   leftPart: THREE.Object3D;
   rightPart: THREE.Object3D;
   core: THREE.Object3D;
+  spriteMesh: THREE.Mesh;
+  spriteMat: THREE.MeshBasicMaterial;
+  shadowMesh: THREE.Mesh;
   weaponRig: THREE.Object3D | null;
   emissiveTargets: BossEmissiveTarget[];
   isGlb: boolean;
@@ -183,32 +218,18 @@ export class BattleRenderer {
   private craneMat!: THREE.MeshStandardMaterial;
   private currentStageApplied = -1;
 
-  // 自機・タイトル演出
+  // 自機・タイトル演出（2.5Dビルボード）
+  private sprites!: SpriteAtlas;
+  private spritePlaneGeo = new THREE.PlaneGeometry(1, 1);
   private captainGroup!: THREE.Group;
-  private captainUpperBody!: THREE.Object3D;
-  private captainScarf!: THREE.Object3D;
-  private captainWeaponAnchor!: THREE.Object3D;
-  private captainWeaponRecoilGroup!: THREE.Object3D;
-  private captainHeavyArmor!: THREE.Object3D;
+  private captainBillboardMesh!: THREE.Mesh;
+  private captainBillboardMat!: THREE.MeshBasicMaterial;
+  private captainShadowMesh!: THREE.Mesh;
+  private captainWeaponMesh!: THREE.Mesh;
+  private captainWeaponMat!: THREE.MeshBasicMaterial;
   private captainMuzzleFlash!: THREE.Object3D;
-  private captainLeftLeg!: THREE.Object3D;
-  private captainRightLeg!: THREE.Object3D;
-  private captainLeftArm!: THREE.Object3D;
-  private captainRightArm!: THREE.Object3D;
-  private captainEvo1!: THREE.Object3D;
-  private captainEvo2!: THREE.Object3D;
-  private captainEvo3!: THREE.Object3D;
   private captainEvoRig!: THREE.Group;
-  private evoRigTier1!: THREE.Group;
-  private evoRigTier2!: THREE.Group;
-  private evoRigTier3!: THREE.Group;
-  private evoThrusterFlames: THREE.Mesh[] = [];
   private evoFootRing!: THREE.Mesh;
-  private evoWingsLeft: THREE.Mesh[] = [];
-  private evoWingsRight: THREE.Mesh[] = [];
-  private evoWingMats: THREE.MeshBasicMaterial[] = [];
-  private evoOrbitBits: THREE.Group[] = [];
-  private evoHaloGroup!: THREE.Group;
   private lastCaptainEvoTier = 0;
   private evoBounceTimer = 0;
   private captainScaleMult = 1.0;
@@ -226,19 +247,23 @@ export class BattleRenderer {
   private hoverCarriers: THREE.Group[] = [];
   private bomberGroup!: THREE.Group;
 
-  // 共有アセット・弾幕・ユニットプール
+  // 共有アセット・2.5D弾幕・ユニットプール
   private sharedUnitAssets!: SharedUnitAssets;
-  private bulletCoreInstanced!: THREE.InstancedMesh;
-  private bulletGlowInstanced!: THREE.InstancedMesh;
+  private bulletShogunInstanced!: THREE.InstancedMesh;
+  private bulletAshigaruInstanced!: THREE.InstancedMesh;
+  private bulletSlashInstanced!: THREE.InstancedMesh;
   private missileCoreInstanced!: THREE.InstancedMesh;
   private missileGlowInstanced!: THREE.InstancedMesh;
   private orbInstanced!: THREE.InstancedMesh;
   private lightningPool: LightningArcItem[] = [];
   private orbitalLaserPool: OrbitalLaserMeshItem[] = [];
-  private enemyPool = new Map<number, EnemyModelInstance>();
-  private enemyFreePool = new Map<EnemyVisualKind, EnemyModelInstance[]>();
+  private enemyPool = new Map<number, Enemy2DItem>();
+  private enemyFreePool = new Map<EnemyVisualKind, Enemy2DItem[]>();
   private soldierPool: SoldierPoolItem[] = [];
-  private enemyProjMeshes: THREE.Group[] = [];
+  private enemyProjMeshes: THREE.Mesh[] = [];
+  private rainArrowPool: RainArrowItem[] = [];
+  private rainSpawnTimer = 0;
+  private explosionPool: ExplosionSpriteItem[] = [];
   private particleInstanced!: THREE.InstancedMesh;
   private particles: ParticleItem[] = [];
   private shockwaves: ShockwaveItem[] = [];
@@ -281,11 +306,13 @@ export class BattleRenderer {
     width: number,
     height: number,
     quality: QualityPreset = 'medium',
-    _baseUrl: string = './'
+    baseUrl: string = './'
   ) {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.quality = quality;
+    this.sprites = new SpriteAtlas(baseUrl);
+    this.sprites.preloadAll();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: canvas as HTMLCanvasElement,
@@ -296,7 +323,7 @@ export class BattleRenderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.05;
     this.applyQualityAndResize(this.width, this.height, quality);
 
     this.setupScene();
@@ -309,9 +336,9 @@ export class BattleRenderer {
       const renderPass = new RenderPass(this.scene, this.camera);
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(this.width, this.height),
-        0.48,
+        0.44,
         0.35,
-        0.78
+        0.85
       );
       const outputPass = new OutputPass();
       composer.addPass(renderPass);
@@ -698,37 +725,90 @@ export class BattleRenderer {
       this.scene.add(spiritGroup);
     }
 
-    // 自機（SD隊長）
-    const cap = buildCaptainModel();
-    this.captainGroup = cap.root;
-    this.captainUpperBody = cap.upperBody;
-    this.captainScarf = cap.scarf;
-    this.captainWeaponAnchor = cap.weaponAnchor;
-    this.captainWeaponRecoilGroup = cap.weaponRecoilGroup;
-    this.captainHeavyArmor = cap.heavyArmorGroup;
-    this.captainMuzzleFlash = cap.muzzleFlash;
-    this.captainLeftLeg = cap.leftLeg;
-    this.captainRightLeg = cap.rightLeg;
-    this.captainLeftArm = cap.leftArm;
-    this.captainRightArm = cap.rightArm;
-    this.captainEvo1 = cap.evoTier1;
-    this.captainEvo2 = cap.evoTier2;
-    this.captainEvo3 = cap.evoTier3;
-    this.captainGroup.scale.setScalar(0.76);
+    // 自機（2.5D和風将軍ビルボード＋武器スプライト＋接地影）
+    this.captainGroup = new THREE.Group();
+    const shadowTex = this.sprites.getGroundShadowTexture();
+    const capShadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    this.captainShadowMesh = new THREE.Mesh(this.spritePlaneGeo, capShadowMat);
+    this.captainShadowMesh.rotation.x = -Math.PI / 2;
+    this.captainShadowMesh.position.set(0, 0.025, 0);
+    this.captainShadowMesh.scale.set(1.45, 1.05, 1);
+    this.captainGroup.add(this.captainShadowMesh);
+
+    this.captainBillboardMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('shogun_tier0'),
+      transparent: true,
+      alphaTest: 0.35,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      color: '#ececec',
+    });
+    this.captainBillboardMesh = new THREE.Mesh(this.spritePlaneGeo, this.captainBillboardMat);
+    this.captainBillboardMesh.position.set(0, 0.96, 0);
+    this.captainBillboardMesh.rotation.x = -0.32;
+    this.captainGroup.add(this.captainBillboardMesh);
+
+    this.captainWeaponMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('weapon_matchlock'),
+      transparent: true,
+      alphaTest: 0.35,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      color: '#f4f4f5',
+    });
+    this.captainWeaponMesh = new THREE.Mesh(this.spritePlaneGeo, this.captainWeaponMat);
+    this.captainWeaponMesh.position.set(0.42, 0.92, -0.2);
+    this.captainWeaponMesh.rotation.x = -0.32;
+    this.captainWeaponMesh.scale.set(0.84, 0.84, 1);
+    this.captainGroup.add(this.captainWeaponMesh);
+
+    // 鋭い十字星型の白金マズルフラッシュ
+    const flashGroup = new THREE.Group();
+    const fOuterMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const fCoreMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const f1 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.09), fOuterMat);
+    const f2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.09), fOuterMat);
+    const f3 = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.055, 0.07), fCoreMat);
+    f3.rotation.z = Math.PI / 4;
+    const f4 = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.055, 0.07), fCoreMat);
+    f4.rotation.z = -Math.PI / 4;
+    flashGroup.add(f1, f2, f3, f4);
+    flashGroup.position.set(0.62, 1.08, -0.45);
+    flashGroup.visible = false;
+    this.captainMuzzleFlash = flashGroup;
+    this.captainGroup.add(flashGroup);
+
+    this.captainGroup.scale.setScalar(0.85);
     this.scene.add(this.captainGroup);
     this.setupCaptainEvolutionRig();
 
-    // 頭上「YOU」マーカー
+    // 頭上「将」マーカー
     this.markerMat = new THREE.SpriteMaterial({
       map: this.textures.getPlayerMarkerTexture(false),
       depthTest: false,
     });
     this.markerSprite = new THREE.Sprite(this.markerMat);
-    this.markerSprite.position.set(0, 1.75, 0);
+    this.markerSprite.position.set(0, 1.95, 0);
     this.markerSprite.scale.set(0.78, 0.54, 1);
     this.scene.add(this.markerSprite);
 
-    // 足元金色当たり判定円（6分割レーン1.55幅に収まる直径1.12）
+    // 足元金色当たり判定円（6分割レーン1.55幅に収まる直径1.12・進化Tierに関わらずサイズ固定）
     this.hitboxMat = new THREE.MeshBasicMaterial({
       map: this.textures.getHitboxRingTexture(false),
       transparent: true,
@@ -750,7 +830,7 @@ export class BattleRenderer {
     this.escapeArrowGroup.visible = false;
     this.scene.add(this.escapeArrowGroup);
 
-    // 超頻オーラリング
+    // 無双／極限回避オーラリング
     this.overdriveRing = new THREE.Mesh(
       new THREE.RingGeometry(0.62, 0.78, 24),
       new THREE.MeshBasicMaterial({
@@ -765,77 +845,180 @@ export class BattleRenderer {
     this.overdriveRing.visible = false;
     this.scene.add(this.overdriveRing);
 
-    // 共有ユニットアセット（和風妖怪・足軽モデル用）
+    // 共有ユニットアセット（丸太・火薬樽・兵糧箱・宝船など3Dギミック用）
     this.sharedUnitAssets = createSharedUnitAssets();
 
-    // タイトル背景用の大絡繰ボス＋提灯お化け
-    const titleMech = buildBossModel('giant_claw');
-    this.titleMechGroup = titleMech.root;
-    this.titleMechGroup.position.set(3.2, 0, -14);
-    this.titleMechGroup.scale.setScalar(1.22);
+    // タイトル背景用の2.5D大絡繰ボス＋妖弓兵スプライト
+    this.titleMechGroup = new THREE.Group();
+    const titleBossMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('boss_giant_spider'),
+      transparent: true,
+      alphaTest: 0.35,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      color: '#ececec',
+    });
+    this.sprites.bindMaterial('boss_giant_spider', titleBossMat);
+    const titleBossMesh = new THREE.Mesh(this.spritePlaneGeo, titleBossMat);
+    titleBossMesh.position.set(0, 2.75, 0);
+    titleBossMesh.scale.set(6.2, 5.5, 1);
+    const titleBossShadow = new THREE.Mesh(
+      this.spritePlaneGeo,
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
+    );
+    titleBossShadow.rotation.x = -Math.PI / 2;
+    titleBossShadow.position.set(0, 0.025, 0);
+    titleBossShadow.scale.set(6.2, 3.6, 1);
+    this.titleMechGroup.add(titleBossShadow, titleBossMesh);
+    this.titleMechGroup.position.set(2.4, 0, -14);
     this.scene.add(this.titleMechGroup);
 
+    const archerMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('enemy_archer'),
+      transparent: true,
+      alphaTest: 0.35,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      color: '#ececec',
+    });
+    this.sprites.bindMaterial('enemy_archer', archerMat);
     for (let i = 0; i < 3; i++) {
-      const lantern = buildEnemyUnitModel('drone', this.sharedUnitAssets);
-      lantern.root.position.set(-4 + i * 4, 5.0 + (i % 2), -10 - i * 3);
-      lantern.root.scale.setScalar(0.95);
-      this.titleDrones.push(lantern.root);
-      this.scene.add(lantern.root);
+      const grp = new THREE.Group();
+      const m = new THREE.Mesh(this.spritePlaneGeo, archerMat);
+      m.scale.set(1.25, 1.65, 1);
+      grp.add(m);
+      grp.position.set(-4 + i * 4, 4.8 + (i % 2), -10 - i * 3);
+      this.titleDrones.push(grp);
+      this.scene.add(grp);
     }
 
-    // 千本火矢の支援飛翔体
+    // 互換ダミー（旧爆撃機は非表示維持）
     this.bomberGroup = new THREE.Group();
-    const fuselage = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.45, 4.2),
-      new THREE.MeshStandardMaterial({ color: '#b91c1c', emissive: '#7f1d1d', emissiveIntensity: 0.3 })
-    );
-    const wing = new THREE.Mesh(
-      new THREE.BoxGeometry(6.4, 0.14, 1.3),
-      new THREE.MeshStandardMaterial({ color: '#facc15', emissive: '#d97706', emissiveIntensity: 0.55 })
-    );
-    this.bomberGroup.add(fuselage, wing);
     this.bomberGroup.visible = false;
-    this.scene.add(this.bomberGroup);
 
-    // 極細・高速・加算合成トレーサー弾幕（純白コア＋加算発光グロー）
-    const bulletCoreGeo = new THREE.CylinderGeometry(0.022, 0.022, 1.9, 6);
-    bulletCoreGeo.rotateX(-Math.PI / 2);
-    this.bulletCoreInstanced = new THREE.InstancedMesh(
-      bulletCoreGeo,
-      new THREE.MeshBasicMaterial({ color: '#ffffff' }),
-      420
+    // 2.5D 加算合成弾幕 InstancedMesh（将軍金弾・足軽水色霊矢・黄金太刀波）
+    const shogunBulletMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('proj_shogun_gold'),
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sprites.bindMaterial('proj_shogun_gold', shogunBulletMat);
+    this.bulletShogunInstanced = new THREE.InstancedMesh(this.spritePlaneGeo, shogunBulletMat, 160);
+    this.initInstancedMesh(this.bulletShogunInstanced);
+
+    const ashigaruBulletMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('proj_ashigaru_arrow'),
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sprites.bindMaterial('proj_ashigaru_arrow', ashigaruBulletMat);
+    this.bulletAshigaruInstanced = new THREE.InstancedMesh(
+      this.spritePlaneGeo,
+      ashigaruBulletMat,
+      240
     );
-    this.initInstancedMesh(this.bulletCoreInstanced);
+    this.initInstancedMesh(this.bulletAshigaruInstanced);
 
-    const bulletGlowGeo = new THREE.CylinderGeometry(0.055, 0.035, 2.2, 6);
-    bulletGlowGeo.rotateX(-Math.PI / 2);
-    this.bulletGlowInstanced = new THREE.InstancedMesh(
-      bulletGlowGeo,
-      new THREE.MeshBasicMaterial({
-        color: '#ffffff',
+    const slashBulletMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('proj_slash_gold'),
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sprites.bindMaterial('proj_slash_gold', slashBulletMat);
+    this.bulletSlashInstanced = new THREE.InstancedMesh(this.spritePlaneGeo, slashBulletMat, 90);
+    this.initInstancedMesh(this.bulletSlashInstanced);
+
+    // 千本火矢の雨（降下火矢プール 48本）
+    const rainMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('proj_rain_arrow'),
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sprites.bindMaterial('proj_rain_arrow', rainMat);
+    for (let i = 0; i < 48; i++) {
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, rainMat);
+      mesh.rotation.order = 'YXZ';
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.rainArrowPool.push({
+        active: false,
+        mesh,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+      });
+    }
+
+    // 浮世絵風和風爆発スプライトプール（24個）
+    const expTex = this.sprites.getTexture('fx_explosion_scroll');
+    for (let i = 0; i < 24; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: expTex,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.95,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-      }),
-      420
-    );
-    this.initInstancedMesh(this.bulletGlowInstanced);
+      });
+      this.sprites.bindMaterial('fx_explosion_scroll', mat);
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.renderOrder = 18;
+      this.scene.add(sprite);
+      this.explosionPool.push({
+        active: false,
+        sprite,
+        mat,
+        life: 0,
+        maxLife: 0.42,
+        maxScale: 4.2,
+      });
+    }
 
-    // 随伴兵士モデルプール（最大32体・合体圧縮対応）
+    // 陣笠足軽＆赤備え精鋭侍 2.5Dビルボードプール（最大24人）
     for (let i = 0; i < 32; i++) {
-      const s = buildSquadSoldierModel(this.sharedUnitAssets);
-      s.root.visible = false;
-      this.scene.add(s.root);
+      const root = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture('ashigaru'),
+        transparent: true,
+        alphaTest: 0.35,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+        color: '#ececec',
+      });
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+      mesh.rotation.x = -0.32;
+      mesh.position.set(0, 0.62, 0);
+      const shadow = new THREE.Mesh(
+        this.spritePlaneGeo,
+        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
+      );
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.set(0, 0.025, 0);
+      shadow.scale.set(0.92, 0.65, 1);
+      root.add(shadow, mesh);
+      root.visible = false;
+      this.scene.add(root);
       this.soldierPool.push({
-        root: s.root,
-        leftLeg: s.leftLeg,
-        rightLeg: s.rightLeg,
-        bodyMesh: s.bodyMesh,
-        headMesh: s.headMesh,
-        gunMesh: s.gunMesh,
-        baseBodyMat: s.bodyMesh.material as THREE.Material,
-        baseHeadMat: s.headMesh.material as THREE.Material,
+        root,
+        mesh,
+        mat,
+        shadow,
+        lastKey: 'ashigaru',
       });
     }
 
@@ -993,36 +1176,22 @@ export class BattleRenderer {
     this.bossBreakReticle.visible = false;
     this.scene.add(this.bossBreakReticle);
 
-    // 敵の尾を引く赤いエネルギー弾プール（最大16個）
-    const projCoreGeo = new THREE.SphereGeometry(0.15, 10, 10);
-    const projCoreMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-    const projHaloGeo = new THREE.SphereGeometry(0.29, 10, 10);
-    const projHaloMat = new THREE.MeshBasicMaterial({
-      color: '#ff3b30',
+    // 敵の赤い和風火矢プール（2.5D加算合成板ポリゴン・最大16個）
+    const enemyArrowMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture('proj_enemy_firearrow'),
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    const projTailGeo = new THREE.ConeGeometry(0.22, 1.35, 8);
-    projTailGeo.rotateX(Math.PI / 2);
-    const projTailMat = new THREE.MeshBasicMaterial({
-      color: '#ef4444',
-      transparent: true,
-      opacity: 0.58,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
+    this.sprites.bindMaterial('proj_enemy_firearrow', enemyArrowMat);
     for (let i = 0; i < 16; i++) {
-      const grp = new THREE.Group();
-      const core = new THREE.Mesh(projCoreGeo, projCoreMat);
-      const halo = new THREE.Mesh(projHaloGeo, projHaloMat);
-      const tail = new THREE.Mesh(projTailGeo, projTailMat);
-      tail.position.z = -0.7;
-      grp.add(tail, halo, core);
-      grp.visible = false;
-      this.scene.add(grp);
-      this.enemyProjMeshes.push(grp);
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, enemyArrowMat);
+      mesh.rotation.order = 'YXZ';
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.enemyProjMeshes.push(mesh);
     }
 
     // 垂直の赤い爆撃着弾柱プール (12個)
@@ -1087,29 +1256,27 @@ export class BattleRenderer {
       });
     }
 
-    // ヒットX字スラッシュ閃光プール (24個・くっきりした黄色い「×」スパーク)
-    for (let i = 0; i < 24; i++) {
-      const group = new THREE.Group();
-      const mat = new THREE.MeshBasicMaterial({
-        color: '#fde047',
+    // 和風墨絵ヒットエフェクトプール (28個・fx_hit_ink_slash スプライト)
+    const hitInkTex = this.sprites.getTexture('fx_hit_ink_slash');
+    for (let i = 0; i < 28; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: hitInkTex,
         transparent: true,
         opacity: 0.98,
-        blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.11, 0.08), mat);
-      s1.rotation.z = Math.PI / 4;
-      const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.11, 0.08), mat);
-      s2.rotation.z = -Math.PI / 4;
-      group.add(s1, s2);
-      group.visible = false;
-      this.scene.add(group);
+      this.sprites.bindMaterial('fx_hit_ink_slash', mat);
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.renderOrder = 16;
+      this.scene.add(sprite);
       this.hitCrosses.push({
         active: false,
-        group,
+        sprite,
         mat,
         life: 0,
-        maxLife: 0.15,
+        maxLife: 0.22,
+        baseScale: 1.4,
       });
     }
 
@@ -1225,18 +1392,18 @@ export class BattleRenderer {
       this.buildingSegments[i].position.z = z;
     }
 
-    // タイトル用大絡繰＆提灯お化け表示制御
+    // タイトル用大絡繰2.5D＆妖弓兵表示制御
     const showTitleScene = snap.cameraMode !== 'battle';
     this.titleMechGroup.visible = showTitleScene;
     if (showTitleScene) {
-      this.titleMechGroup.position.y = Math.sin(snap.time * 1.5) * 0.25;
-      this.titleMechGroup.rotation.y = -0.35 + Math.sin(snap.time * 0.6) * 0.08;
+      this.titleMechGroup.position.y = Math.sin(snap.time * 1.5) * 0.22;
+      this.titleMechGroup.rotation.z = Math.sin(snap.time * 0.9) * 0.03;
     }
     for (let i = 0; i < this.titleDrones.length; i++) {
       const d = this.titleDrones[i];
       d.visible = showTitleScene;
       if (showTitleScene) {
-        d.position.y = 5.0 + Math.sin(snap.time * 2.4 + i) * 0.4;
+        d.position.y = 4.8 + Math.sin(snap.time * 2.4 + i) * 0.4;
         d.position.x = -4 + i * 4 + Math.cos(snap.time + i) * 0.8;
       }
     }
@@ -1250,24 +1417,21 @@ export class BattleRenderer {
       c.rotation.y = snap.time * 1.6;
     }
 
-    // 自機（隊長）＆歩行アニメ＆重装甲＆上半身・右腕リコイル＆マズルフラッシュ＆危険状態更新
+    // 将軍 2.5Dビルボード＆歩行バウンス＆武器持ち替え＆リコイル＆進化演出
     const isMovingBattle = snap.cameraMode === 'battle' || snap.cameraMode === 'transition';
     const walkPhase = snap.time * 12;
-    const stride = isMovingBattle ? Math.sin(walkPhase) : 0;
-    const capBob = isMovingBattle ? Math.abs(Math.cos(walkPhase)) * 0.08 : 0;
+    const capBob = isMovingBattle ? Math.abs(Math.cos(walkPhase)) * 0.09 : 0;
+    const capTilt = isMovingBattle ? Math.sin(walkPhase * 0.5) * 0.045 : 0;
     const recoil = snap.cameraMode === 'battle' ? snap.playerShootRecoil : 0;
     this.captainGroup.position.set(snap.playerX, capBob, 0);
-    this.captainGroup.rotation.z = Math.max(-0.18, Math.min(0.18, -snap.playerMoveTilt * 0.08));
-    this.captainGroup.rotation.y =
-      snap.cameraMode === 'title' ? 0.35 : -snap.aimYaw * 0.72;
-    if (this.captainUpperBody !== this.captainGroup) {
-      this.captainUpperBody.rotation.x = isMovingBattle ? recoil * 0.12 : 0;
-    } else {
-      this.captainGroup.rotation.x = isMovingBattle ? recoil * 0.08 : 0;
-    }
+    this.captainGroup.rotation.z =
+      Math.max(-0.18, Math.min(0.18, -snap.playerMoveTilt * 0.08)) + capTilt;
+    this.captainGroup.rotation.y = 0;
+
     const tier = snap.cameraMode === 'battle' ? snap.captainEvolutionTier : 0;
     if (tier > this.lastCaptainEvoTier && snap.cameraMode === 'battle') {
       this.evoBounceTimer = 0.56;
+      this.spawnBurstAndShockwave(snap.playerX, 0.5, 0, '#facc15', 18, 8.5, 3.0);
     }
     this.lastCaptainEvoTier = tier;
 
@@ -1275,48 +1439,78 @@ export class BattleRenderer {
     if (this.evoBounceTimer > 0) {
       this.evoBounceTimer = Math.max(0, this.evoBounceTimer - dt);
       const p = 1 - this.evoBounceTimer / 0.56;
-      // 目標倍率の1.15倍へ一気に膨張してから減衰着地するスプリングバウンス
-      const overshoot = p < 0.35 ? (p / 0.35) * 0.16 : 0.16 * Math.cos(((p - 0.35) / 0.65) * Math.PI * 1.5) * (1 - p);
-      this.captainScaleMult += (targetMult * (1 + overshoot) - this.captainScaleMult) * Math.min(1, dt * 22);
+      const overshoot =
+        p < 0.35
+          ? (p / 0.35) * 0.16
+          : 0.16 * Math.cos(((p - 0.35) / 0.65) * Math.PI * 1.5) * (1 - p);
+      this.captainScaleMult +=
+        (targetMult * (1 + overshoot) - this.captainScaleMult) * Math.min(1, dt * 22);
     } else {
       this.captainScaleMult += (targetMult - this.captainScaleMult) * Math.min(1, dt * 10);
     }
 
-    const baseCaptainScale = 0.76;
-    const effectiveScale = baseCaptainScale * this.captainScaleMult;
-
-    this.captainEvo1.visible = tier >= 1;
-    this.captainEvo2.visible = tier >= 2;
-    this.captainEvo3.visible = tier >= 3;
-    this.captainGroup.scale.setScalar(effectiveScale);
-
-    // 進化プロシージャル発光リグの追従＆アニメーション
-    this.updateCaptainEvolutionRig(dt, snap, tier, effectiveScale, capBob);
-    this.captainLeftLeg.rotation.x = stride * 0.55;
-    this.captainRightLeg.rotation.x = -stride * 0.55;
-    this.captainLeftArm.rotation.x = isMovingBattle ? -0.68 - stride * 0.08 : -stride * 0.35;
-    this.captainRightArm.rotation.x = isMovingBattle
-      ? -0.78 - recoil * 0.28
-      : stride * 0.18;
-    const baseRecoilZ = -0.32;
-    this.captainWeaponRecoilGroup.position.z =
-      baseRecoilZ + Math.max(snap.muzzleFlash * 0.75, recoil) * 0.12;
-
-    this.captainScarf.rotation.z = Math.sin(snap.time * 10) * 0.14;
-    this.captainScarf.rotation.x = 0.08 + Math.cos(snap.time * 8) * 0.06;
-    this.captainHeavyArmor.visible = snap.hasHeavyArmor;
-    this.captainMuzzleFlash.visible = snap.muzzleFlash > 0.12 && snap.cameraMode === 'battle';
-    if (this.captainMuzzleFlash.visible) {
-      this.captainMuzzleFlash.rotation.z = snap.time * 40;
-      this.captainMuzzleFlash.scale.setScalar(0.85 + snap.muzzleFlash * 0.65);
+    const shogunKey: SpriteKey =
+      tier === 3
+        ? 'shogun_tier3'
+        : tier === 2
+          ? 'shogun_tier2'
+          : tier === 1
+            ? 'shogun_tier1'
+            : 'shogun_tier0';
+    const shogunTex = this.sprites.getTexture(shogunKey);
+    if (this.captainBillboardMat.map !== shogunTex) {
+      this.captainBillboardMat.map = shogunTex;
+      this.captainBillboardMat.needsUpdate = true;
     }
 
-    if (snap.primaryWeaponId !== this.currentPrimaryId) {
-      this.currentPrimaryId = snap.primaryWeaponId;
-      this.captainWeaponAnchor.clear();
-      const model = buildEquipmentModel(this.currentPrimaryId);
-      model.scale.setScalar(0.82);
-      this.captainWeaponAnchor.add(model);
+    const shogunBaseH = 1.95;
+    const shogunAspect = this.sprites.getAspect(shogunKey);
+    this.captainBillboardMesh.scale.set(shogunBaseH * shogunAspect, shogunBaseH, 1);
+    this.captainBillboardMesh.position.set(0, shogunBaseH * 0.48, 0);
+
+    const effectiveScale = 0.92 * this.captainScaleMult;
+    this.captainGroup.scale.setScalar(effectiveScale);
+    // 接地影はジャンプ揺れに関わらず橋床 y=0.025 に張り付かせる
+    this.captainShadowMesh.position.set(0, (0.025 - capBob) / effectiveScale, 0);
+
+    // 進化オーラ＆金粉粒子追従
+    this.updateCaptainEvolutionRig(dt, snap, tier, effectiveScale, capBob);
+
+    // 主武器スプライト更新＋射撃リコイル＋マズルフラッシュ
+    this.currentPrimaryId = snap.primaryWeaponId;
+    const wShape = EQUIPMENT_MAP[this.currentPrimaryId]?.modelShape ?? 'rifle';
+    const weaponKey: SpriteKey =
+      wShape === 'shotgun' || wShape === 'wave' || wShape === 'boomerang' || wShape === 'arcgun'
+        ? 'weapon_katana'
+        : wShape === 'pulse' || wShape === 'twin' || wShape === 'beam' || wShape === 'helix'
+          ? 'weapon_bow'
+          : wShape === 'gatling' || wShape === 'cannon' || wShape === 'missile' || wShape === 'railgun'
+            ? 'weapon_cannon'
+            : 'weapon_matchlock';
+    const weaponTex = this.sprites.getTexture(weaponKey);
+    if (this.captainWeaponMat.map !== weaponTex) {
+      this.captainWeaponMat.map = weaponTex;
+      this.captainWeaponMat.needsUpdate = true;
+    }
+
+    const recoilKick = Math.max(snap.muzzleFlash * 0.85, recoil);
+    this.captainWeaponMesh.visible = snap.cameraMode !== 'title';
+    this.captainWeaponMesh.position.set(
+      0.46 + snap.aimYaw * 0.16,
+      0.86 - recoilKick * 0.05,
+      -0.24 + recoilKick * 0.18
+    );
+    this.captainWeaponMesh.rotation.z = -snap.aimYaw * 0.7 + recoilKick * 0.32;
+
+    this.captainMuzzleFlash.visible = snap.muzzleFlash > 0.12 && snap.cameraMode === 'battle';
+    if (this.captainMuzzleFlash.visible) {
+      this.captainMuzzleFlash.position.set(
+        0.64 + snap.aimYaw * 0.25,
+        1.06,
+        -0.46
+      );
+      this.captainMuzzleFlash.rotation.z = snap.time * 40;
+      this.captainMuzzleFlash.scale.setScalar(0.85 + snap.muzzleFlash * 0.65);
     }
 
     if (snap.dangerState.inDanger !== this.lastMarkerDanger) {
@@ -1330,7 +1524,7 @@ export class BattleRenderer {
     this.markerSprite.visible = snap.cameraMode === 'battle';
     this.markerSprite.position.set(
       snap.playerX,
-      1.75 * (0.35 + 0.65 * this.captainScaleMult) + Math.sin(snap.time * 4) * 0.06,
+      2.0 * (0.4 + 0.6 * this.captainScaleMult) + Math.sin(snap.time * 4) * 0.06,
       0
     );
     // 当たり判定リングは進化してもTier 0サイズ固定（1.12）
@@ -1388,79 +1582,101 @@ export class BattleRenderer {
       }
     }
 
-    // 随伴兵士 本格SDモデルプール同期
+    // 随伴足軽＆精鋭侍 2.5Dビルボード同期
     const soldierCount = Math.min(this.soldierPool.length, snap.soldiers.length);
     for (let i = 0; i < this.soldierPool.length; i++) {
-      const sModel = this.soldierPool[i];
+      const sItem = this.soldierPool[i];
       if (i >= soldierCount) {
-        sModel.root.visible = false;
+        sItem.root.visible = false;
         continue;
       }
       const s = snap.soldiers[i];
-      sModel.root.visible = true;
-      const sc = s.tier === 'elite' ? 0.88 : 0.68;
-      const phase = snap.time * 11 + i * 0.9;
-      const swing = Math.sin(phase);
-      const bob = Math.abs(Math.cos(phase)) * 0.07;
+      sItem.root.visible = true;
+      const key: SpriteKey = s.tier === 'elite' ? 'samurai_elite' : 'ashigaru';
+      const sTex = this.sprites.getTexture(key);
+      if (sItem.lastKey !== key || sItem.mat.map !== sTex) {
+        sItem.lastKey = key;
+        sItem.mat.map = sTex;
+        sItem.mat.needsUpdate = true;
+      }
+      const baseH = s.tier === 'elite' ? 1.46 : 1.24;
+      const aspect = this.sprites.getAspect(key);
+      const phase = snap.time * 12 + i * 0.9;
+      const bob = isMovingBattle ? Math.abs(Math.cos(phase)) * 0.08 : 0;
+      const sway = isMovingBattle ? Math.sin(phase * 0.5) * 0.06 : 0;
       const sRecoil = isMovingBattle ? Math.max(0, Math.sin(snap.time * 24 + i * 1.4)) : 0;
 
-      sModel.root.position.set(s.x, bob, s.z);
-      sModel.root.scale.setScalar(sc);
-      sModel.root.rotation.x = -sRecoil * 0.06;
-      sModel.root.rotation.y = -snap.aimYaw * 0.65;
-      sModel.leftLeg.rotation.x = swing * 0.55;
-      sModel.rightLeg.rotation.x = -swing * 0.55;
-      if (sModel.gunMesh) {
-        sModel.gunMesh.position.z = -0.28 + sRecoil * 0.08;
-      }
-
-      // 精鋭侍（elite）は朱赤鎧＋金兜、通常足軽は藍紺鎧＋金紋陣笠
-      const bodyMat =
-        s.tier === 'elite'
-          ? this.sharedUnitAssets.matSoldierGold
-          : sModel.baseBodyMat;
-      const headMat =
-        s.tier === 'elite'
-          ? this.sharedUnitAssets.matSoldierGold
-          : sModel.baseHeadMat;
-      if (sModel.bodyMesh.material !== bodyMat) sModel.bodyMesh.material = bodyMat;
-      if (sModel.headMesh.material !== headMat) sModel.headMesh.material = headMat;
+      sItem.root.position.set(s.x, bob, s.z);
+      sItem.mesh.position.set(0, baseH * 0.48, sRecoil * 0.08);
+      sItem.mesh.scale.set(baseH * aspect, baseH * (1 - sRecoil * 0.04), 1);
+      sItem.mesh.rotation.z = sway;
+      sItem.shadow.position.set(0, 0.025 - bob, 0);
+      sItem.shadow.scale.set(baseH * 0.72, baseH * 0.52, 1);
     }
 
-    // 極細・加算合成トレーサー弾幕 InstancedMesh
-    const bulletCount = Math.min(420, snap.bullets.length);
-    this.bulletCoreInstanced.count = bulletCount;
-    this.bulletGlowInstanced.count = bulletCount;
-    for (let i = 0; i < bulletCount; i++) {
+    // 2.5D 和風弾幕・霊矢・黄金太刀波 InstancedMesh 同期
+    this.dummy.rotation.order = 'YXZ';
+    let shogunCnt = 0;
+    let ashigaruCnt = 0;
+    let slashCnt = 0;
+
+    for (let i = 0; i < snap.bullets.length; i++) {
       const b = snap.bullets[i];
       const yaw = Math.atan2(-b.vx, -b.vz);
-      const lenScale = b.isBeam ? Math.max(1.2, b.scale * 1.65) : Math.max(0.85, b.scale * 1.05);
-      const widthScale = Math.min(1.6, b.scale * (b.widthScale ?? 1));
+      const kind =
+        b.spriteKind ??
+        (b.color === '#38bdf8' || b.color === '#22d3ee'
+          ? 'ashigaru_arrow'
+          : b.isBeam
+            ? 'slash_gold'
+            : 'shogun_gold');
 
-      this.dummy.position.set(b.x, b.y, b.z);
-      this.dummy.rotation.set(0, yaw, 0);
-      this.dummy.scale.set(widthScale, b.scale, lenScale);
-      this.dummy.updateMatrix();
-      this.bulletCoreInstanced.setMatrixAt(i, this.dummy.matrix);
-
-      this.dummy.scale.set(widthScale * 1.15, b.scale * 1.15, lenScale * 1.1);
-      this.dummy.updateMatrix();
-      this.bulletGlowInstanced.setMatrixAt(i, this.dummy.matrix);
-      this.tmpColor.set(b.color);
-      this.bulletGlowInstanced.setColorAt(i, this.tmpColor);
+      if (kind === 'ashigaru_arrow') {
+        if (ashigaruCnt >= 240) continue;
+        this.dummy.position.set(b.x, b.y, b.z);
+        this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
+        this.dummy.scale.set(0.42 * b.scale, 1.75 * b.scale, 1);
+        this.dummy.updateMatrix();
+        this.bulletAshigaruInstanced.setMatrixAt(ashigaruCnt++, this.dummy.matrix);
+      } else if (kind === 'slash_gold') {
+        if (slashCnt >= 90) continue;
+        const distGrow = Math.max(1.0, Math.min(2.15, 1.0 + Math.abs(b.z) * 0.024));
+        const w = 2.25 * b.scale * (b.widthScale ?? 1) * distGrow;
+        const h = 1.32 * b.scale * distGrow;
+        this.dummy.position.set(b.x, b.y + 0.08, b.z);
+        this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
+        this.dummy.scale.set(w, h, 1);
+        this.dummy.updateMatrix();
+        this.bulletSlashInstanced.setMatrixAt(slashCnt++, this.dummy.matrix);
+      } else {
+        if (shogunCnt >= 160) continue;
+        this.dummy.position.set(b.x, b.y, b.z);
+        this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
+        this.dummy.scale.set(0.56 * b.scale * (b.widthScale ?? 1), 1.88 * b.scale, 1);
+        this.dummy.updateMatrix();
+        this.bulletShogunInstanced.setMatrixAt(shogunCnt++, this.dummy.matrix);
+      }
     }
-    this.bulletCoreInstanced.instanceMatrix.needsUpdate = true;
-    this.bulletGlowInstanced.instanceMatrix.needsUpdate = true;
-    if (this.bulletGlowInstanced.instanceColor) {
-      this.bulletGlowInstanced.instanceColor.needsUpdate = true;
-    }
+    this.bulletShogunInstanced.count = shogunCnt;
+    this.bulletShogunInstanced.instanceMatrix.needsUpdate = true;
+    this.bulletAshigaruInstanced.count = ashigaruCnt;
+    this.bulletAshigaruInstanced.instanceMatrix.needsUpdate = true;
+    this.bulletSlashInstanced.count = slashCnt;
+    this.bulletSlashInstanced.instanceMatrix.needsUpdate = true;
+    this.dummy.rotation.order = 'XYZ';
 
-    // 敵 本格SDモデルプール同期（歩行アニメ・個体別白フラッシュ・被弾時ミニHPバー）
+    // 敵 2.5D妖怪ビルボード＆3Dギミック（丸太・火薬樽・兵糧箱・宝船）同期
     const activeEnemyIds = new Set<number>();
     for (const e of snap.enemies) {
       activeEnemyIds.add(e.id);
+      const is2D =
+        e.kind !== 'barricade' &&
+        e.kind !== 'barrel' &&
+        e.kind !== 'supply_box' &&
+        e.kind !== 'golden_drone';
+
       let inst = this.enemyPool.get(e.id);
-      if (inst && inst.kind !== e.kind) {
+      if (inst && (inst.kind !== e.kind || inst.is2D !== is2D)) {
         inst.root.visible = false;
         const freeList = this.enemyFreePool.get(inst.kind) ?? [];
         if (freeList.length < 32) {
@@ -1471,82 +1687,111 @@ export class BattleRenderer {
         }
         inst = undefined;
       }
+
       if (!inst) {
         const freeList = this.enemyFreePool.get(e.kind);
         inst = freeList?.pop();
         if (inst) {
           inst.root.visible = true;
+        } else if (is2D) {
+          inst = this.create2DEnemyPoolItem(e.kind, e.id);
+          this.scene.add(inst.root);
         } else {
-          inst = buildEnemyUnitModel(e.kind, this.sharedUnitAssets);
+          const m3d = buildEnemyUnitModel(e.kind, this.sharedUnitAssets);
+          inst = {
+            kind: e.kind,
+            is2D: false,
+            root: m3d.root,
+            hpBarGroup: m3d.hpBarGroup,
+            hpBarFill: m3d.hpBarFill,
+            model3D: m3d,
+          };
           this.scene.add(inst.root);
         }
         this.enemyPool.set(e.id, inst);
       }
 
-    const hover =
-      e.kind === 'drone' || e.kind === 'golden_drone'
-        ? Math.sin(snap.time * 6 + e.id) * 0.25
-        : 0;
-    const spiderHop = e.kind === 'spider' ? Math.abs(Math.sin(snap.time * 12 + e.id)) * 0.28 : 0;
-    const isStatic =
-      e.kind === 'drone' ||
-      e.kind === 'golden_drone' ||
-      e.kind === 'barricade' ||
-      e.kind === 'barrel';
-      const walkPhase = snap.time * 9 + e.id * 0.7;
-      const walkBob = isStatic || e.kind === 'spider' ? 0 : Math.abs(Math.cos(walkPhase)) * 0.06;
-      const swing = isStatic ? 0 : Math.sin(walkPhase) * 0.5;
-
+      const hover =
+        e.kind === 'drone' || e.kind === 'golden_drone'
+          ? Math.sin(snap.time * 6 + e.id) * 0.25
+          : 0;
+      const spiderHop = e.kind === 'spider' ? Math.abs(Math.sin(snap.time * 12 + e.id)) * 0.26 : 0;
+      const isStatic =
+        e.kind === 'drone' ||
+        e.kind === 'golden_drone' ||
+        e.kind === 'barricade' ||
+        e.kind === 'barrel' ||
+        e.kind === 'supply_box';
+      const walkPhase = snap.time * 10 + e.id * 0.7;
+      const walkBob = isStatic || e.kind === 'spider' ? 0 : Math.abs(Math.cos(walkPhase)) * 0.08;
       const hb = e.hitBounce ?? 0;
-      const visualScale = e.scale * 0.76;
-      inst.root.position.set(e.x, e.y + hover + spiderHop + walkBob, e.z);
-      inst.root.scale.set(
-        visualScale * (1 + hb * 0.16),
-        visualScale * (1 + hb * 0.08),
-        visualScale * (1 - hb * 0.1)
-      );
-      inst.root.rotation.x = e.kind === 'barricade' ? 0 : -0.22 * e.hitFlash;
-      inst.root.rotation.z =
-        e.hitFlash > 0.2
-          ? Math.sin(snap.time * 40) * 0.1
-          : e.kind === 'spider'
-            ? Math.sin(snap.time * 10 + e.id) * 0.12
-            : e.kind === 'mech'
-              ? Math.sin(snap.time * 4.5 + e.id) * 0.05
-              : 0;
-
-      if (inst.leftLeg) inst.leftLeg.rotation.x = swing;
-      if (inst.rightLeg) inst.rightLeg.rotation.x = -swing;
-      if (inst.leftArm) inst.leftArm.rotation.x = -swing * 0.6;
-      if (inst.rightArm) inst.rightArm.rotation.x = swing * 0.6;
-      if (inst.rotors) {
-        for (const r of inst.rotors) r.rotation.z = snap.time * 14;
-      }
-      if (inst.turret) {
-        inst.turret.rotation.y = Math.atan2(snap.playerX - e.x, Math.max(2.0, -e.z));
-      }
-      if (inst.coreOrb) {
-        if (e.kind === 'barricade') {
-          inst.coreOrb.rotation.x += dt * 7.5;
-        } else {
-          const pulse = 1 + Math.sin(snap.time * 10 + e.id) * 0.14;
-          inst.coreOrb.scale.setScalar(pulse);
-        }
-      }
-      if (inst.auraRing) {
-        inst.auraRing.rotation.z = snap.time * 3.0;
-      }
-      if (inst.beacon) {
-        const blink = 0.75 + Math.sin(snap.time * 16 + e.id) * 0.45;
-        inst.beacon.scale.setScalar(Math.max(0.4, blink) * 1.35);
-      }
-      if (inst.shieldRing) inst.shieldRing.visible = e.shielded;
-
       const flashing = e.hitFlash > 0.25;
-      for (const ft of inst.flashTargets) {
-        const nextMat = flashing ? this.sharedUnitAssets.matFlash : ft.baseMat;
-        if (ft.mesh.material !== nextMat) {
-          ft.mesh.material = nextMat;
+
+      if (inst.is2D && inst.spriteMesh && inst.spriteMat && inst.spriteKey) {
+        const eTex = this.sprites.getTexture(inst.spriteKey);
+        if (inst.spriteMat.map !== eTex) {
+          inst.spriteMat.map = eTex;
+          inst.spriteMat.needsUpdate = true;
+        }
+        const baseH =
+          e.kind === 'tank' || e.kind === 'mech' || e.kind === 'miniboss' || e.kind === 'shadow'
+            ? 2.15 * e.scale
+            : e.kind === 'spider'
+              ? 1.15 * e.scale
+              : e.kind === 'drone'
+                ? 1.48 * e.scale
+                : 1.52 * e.scale;
+        const aspect = this.sprites.getAspect(inst.spriteKey);
+        const squashX = flashing ? 1.18 : 1 + hb * 0.14;
+        const squashY = flashing ? 0.84 : 1 - hb * 0.08;
+
+        inst.root.position.set(e.x, e.y + hover + spiderHop + walkBob, e.z);
+        inst.root.scale.set(1, 1, 1);
+        inst.root.rotation.set(0, 0, 0);
+
+        inst.spriteMesh.position.set(0, baseH * 0.48, 0);
+        inst.spriteMesh.scale.set(baseH * aspect * squashX, baseH * squashY, 1);
+        inst.spriteMesh.rotation.z = flashing
+          ? Math.sin(snap.time * 42) * 0.14
+          : Math.sin(walkPhase * 0.5) * (e.kind === 'spider' ? 0.1 : 0.05);
+        inst.spriteMat.color.set(flashing ? '#ffffff' : '#ececec');
+
+        if (inst.shadowMesh) {
+          const groundOffset = 0.025 - (e.y + hover + spiderHop + walkBob);
+          inst.shadowMesh.position.set(0, groundOffset, 0);
+          inst.shadowMesh.scale.set(baseH * aspect * 0.78, baseH * 0.52, 1);
+        }
+        if (inst.auraRing) {
+          inst.auraRing.position.y = 0.04 - (e.y + hover + spiderHop + walkBob);
+          inst.auraRing.rotation.z = snap.time * 3.0;
+        }
+        inst.hpBarGroup.position.y = baseH + 0.25;
+      } else if (inst.model3D) {
+        const m3d = inst.model3D;
+        const swing = isStatic ? 0 : Math.sin(walkPhase) * 0.5;
+        const visualScale = e.scale * 0.76;
+        inst.root.position.set(e.x, e.y + hover + spiderHop + walkBob, e.z);
+        inst.root.scale.set(
+          visualScale * (1 + hb * 0.16),
+          visualScale * (1 + hb * 0.08),
+          visualScale * (1 - hb * 0.1)
+        );
+        inst.root.rotation.x = e.kind === 'barricade' ? 0 : -0.22 * e.hitFlash;
+        inst.root.rotation.z = flashing ? Math.sin(snap.time * 40) * 0.1 : 0;
+
+        if (m3d.leftLeg) m3d.leftLeg.rotation.x = swing;
+        if (m3d.rightLeg) m3d.rightLeg.rotation.x = -swing;
+        if (m3d.coreOrb) {
+          if (e.kind === 'barricade') m3d.coreOrb.rotation.x += dt * 7.5;
+          else m3d.coreOrb.scale.setScalar(1 + Math.sin(snap.time * 10 + e.id) * 0.14);
+        }
+        if (m3d.beacon) {
+          const blink = 0.75 + Math.sin(snap.time * 16 + e.id) * 0.45;
+          m3d.beacon.scale.setScalar(Math.max(0.4, blink) * 1.35);
+        }
+        for (const ft of m3d.flashTargets) {
+          const nextMat = flashing ? this.sharedUnitAssets.matFlash : ft.baseMat;
+          if (ft.mesh.material !== nextMat) ft.mesh.material = nextMat;
         }
       }
 
@@ -1572,19 +1817,23 @@ export class BattleRenderer {
       }
     }
 
-    // 敵の尾を引く赤いエネルギー弾プール同期
+    // 敵の赤い火矢プール同期（着弾目標へ向けて矢先を向けて飛翔）
     const projCount = Math.min(this.enemyProjMeshes.length, snap.enemyProjectiles.length);
     for (let i = 0; i < this.enemyProjMeshes.length; i++) {
-      const grp = this.enemyProjMeshes[i];
+      const mesh = this.enemyProjMeshes[i];
       if (i >= projCount) {
-        grp.visible = false;
+        mesh.visible = false;
         continue;
       }
       const p = snap.enemyProjectiles[i];
-      grp.visible = true;
-      grp.position.set(p.x, p.y, p.z);
-      grp.lookAt(p.targetX, 0.2, p.targetZ);
-      grp.scale.setScalar(1 + Math.sin(snap.time * 22 + i) * 0.14);
+      const dx = p.targetX - p.x;
+      const dz = p.targetZ - p.z;
+      const yaw = Math.atan2(-dx, -dz);
+      mesh.visible = true;
+      mesh.position.set(p.x, Math.max(0.45, p.y), p.z);
+      mesh.rotation.set(-Math.PI * 0.36, yaw, 0);
+      const pulse = 1 + Math.sin(snap.time * 22 + i) * 0.14;
+      mesh.scale.set(0.65 * pulse, 2.0 * pulse, 1);
     }
 
     // スコアオーブ InstancedMesh 同期
@@ -1615,15 +1864,8 @@ export class BattleRenderer {
     // ボスモデル
     this.syncBoss(snap);
 
-    // 爆撃機オーバーフライ
-    const airActive = Math.max(snap.manualSupportActive, snap.airstrikeActive);
-    this.bomberGroup.visible = airActive > 0;
-    if (this.bomberGroup.visible) {
-      const z = 12 - (1 - airActive) * 76;
-      this.bomberGroup.position.set(Math.sin(snap.time * 4) * 1.2, 8.5, z);
-    }
-
-    // パーティクル＆衝撃波＆X字ヒット閃光＆着弾柱＆電撃＆ミサイル＆オービタル＆ポップアップ更新
+    // 千本火矢の雨＆和風爆発＆墨ヒット＆衝撃波＆電撃＆ミサイル＆オービタル＆ポップアップ更新
+    this.updateRainArrowsAndExplosions(dt, snap);
     this.updateHomingMissilesAndOrbitals(snap);
     this.updateLightningArcs(dt, snap);
     this.updateParticles(dt, snap);
@@ -2135,6 +2377,107 @@ export class BattleRenderer {
     bundle.jetFlames = flames;
   }
 
+  private create2DEnemyPoolItem(kind: EnemyVisualKind, enemyId: number): Enemy2DItem {
+    const root = new THREE.Group();
+    const spriteKey: SpriteKey =
+      kind === 'spider'
+        ? 'enemy_spider'
+        : kind === 'drone'
+          ? 'enemy_archer'
+          : kind === 'tank' || kind === 'mech' || kind === 'miniboss' || kind === 'shadow'
+            ? 'enemy_elite_oni'
+            : enemyId % 2 === 0
+              ? 'enemy_oni'
+              : 'enemy_skeleton';
+
+    const shadowMesh = new THREE.Mesh(
+      this.spritePlaneGeo,
+      new THREE.MeshBasicMaterial({
+        map: this.sprites.getGroundShadowTexture(),
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    shadowMesh.rotation.x = -Math.PI / 2;
+    shadowMesh.position.set(0, 0.025, 0);
+    root.add(shadowMesh);
+
+    const spriteMat = new THREE.MeshBasicMaterial({
+      map: this.sprites.getTexture(spriteKey),
+      transparent: true,
+      alphaTest: 0.35,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      color: '#ececec',
+    });
+    const spriteMesh = new THREE.Mesh(this.spritePlaneGeo, spriteMat);
+    spriteMesh.rotation.x = -0.26;
+    root.add(spriteMesh);
+
+    let scanCone: THREE.Mesh | undefined;
+    if (kind === 'drone') {
+      scanCone = new THREE.Mesh(
+        this.sharedUnitAssets.geoScanCone,
+        this.sharedUnitAssets.matScanLaser
+      );
+      scanCone.position.set(0, -1.0, 0);
+      root.add(scanCone);
+    }
+
+    let auraRing: THREE.Mesh | undefined;
+    if (kind === 'tank' || kind === 'mech' || kind === 'miniboss' || kind === 'shadow') {
+      auraRing = new THREE.Mesh(
+        this.sharedUnitAssets.geoAuraRing,
+        this.sharedUnitAssets.matCrimsonGlow
+      );
+      auraRing.rotation.x = -Math.PI / 2;
+      auraRing.position.y = 0.04;
+      root.add(auraRing);
+    }
+
+    const hpBarGroup = new THREE.Group();
+    const bg = new THREE.Mesh(this.sharedUnitAssets.geoHpBarBg, this.sharedUnitAssets.matHpBg);
+    const hpBarFill = new THREE.Mesh(
+      this.sharedUnitAssets.geoHpBarFill,
+      this.sharedUnitAssets.matHpFill
+    );
+    hpBarFill.position.z = 0.01;
+    hpBarGroup.add(bg, hpBarFill);
+    hpBarGroup.visible = false;
+    root.add(hpBarGroup);
+
+    return {
+      kind,
+      is2D: true,
+      root,
+      spriteMesh,
+      spriteMat,
+      spriteKey,
+      shadowMesh,
+      scanCone,
+      auraRing,
+      hpBarGroup,
+      hpBarFill,
+    };
+  }
+
+  private spawnExplosionSprite(x: number, y: number, z: number, maxScale: number): void {
+    let slot = this.explosionPool.find((e) => !e.active);
+    if (!slot) {
+      slot = this.explosionPool.reduce((oldest, cur) =>
+        cur.life > oldest.life ? cur : oldest
+      );
+    }
+    slot.active = true;
+    slot.life = 0;
+    slot.maxScale = maxScale;
+    slot.sprite.position.set(x, y, z);
+    slot.sprite.scale.setScalar(maxScale * 0.35);
+    slot.mat.rotation = Math.random() * Math.PI * 2;
+    slot.mat.opacity = 1.0;
+    slot.sprite.visible = true;
+  }
+
   private spawnBurstAndShockwave(
     x: number,
     y: number,
@@ -2144,6 +2487,7 @@ export class BattleRenderer {
     speed: number,
     maxRadius: number
   ): void {
+    this.spawnExplosionSprite(x, Math.max(0.9, y), z, Math.max(2.6, maxRadius * 1.4));
     let spawned = 0;
     for (const p of this.particles) {
       if (p.active) continue;
@@ -2188,27 +2532,51 @@ export class BattleRenderer {
 
     let bundle = this.bossBundles.get(snap.boss.id);
     if (!bundle) {
-      const proc = buildBossModel(snap.boss.id);
-      const procTargets: BossEmissiveTarget[] = [];
-      proc.root.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material instanceof THREE.MeshStandardMaterial) {
-          const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
-          procTargets.push({
-            mat,
-            baseColor: mat.color.clone(),
-            baseEmissive: mat.emissive.clone(),
-            baseIntensity: mat.emissiveIntensity,
-            isEmissivePart: mat.emissiveIntensity > 0.5,
-          });
-        }
+      const root = new THREE.Group();
+      const shadowMesh = new THREE.Mesh(
+        this.spritePlaneGeo,
+        new THREE.MeshBasicMaterial({
+          map: this.sprites.getGroundShadowTexture(),
+          transparent: true,
+          depthWrite: false,
+        })
+      );
+      shadowMesh.rotation.x = -Math.PI / 2;
+      shadowMesh.position.set(0, 0.025, 0);
+      shadowMesh.scale.set(6.4, 3.8, 1);
+      root.add(shadowMesh);
+
+      const spriteMat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture('boss_giant_spider'),
+        transparent: true,
+        alphaTest: 0.35,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+        color:
+          snap.boss.id === 'molten_dread'
+            ? '#ffd0b0'
+            : snap.boss.id === 'azure_valkyrie'
+              ? '#c0ecff'
+              : '#ececec',
       });
+      const spriteMesh = new THREE.Mesh(this.spritePlaneGeo, spriteMat);
+      spriteMesh.rotation.x = -0.22;
+      spriteMesh.position.set(0, 2.75, 0);
+      root.add(spriteMesh);
+
+      const leftPart = new THREE.Group();
+      const rightPart = new THREE.Group();
+      const core = new THREE.Group();
       bundle = {
-        root: proc.root,
-        leftPart: proc.leftPart,
-        rightPart: proc.rightPart,
-        core: proc.core,
+        root,
+        leftPart,
+        rightPart,
+        core,
+        spriteMesh,
+        spriteMat,
+        shadowMesh,
         weaponRig: null,
-        emissiveTargets: procTargets,
+        emissiveTargets: [],
         isGlb: false,
         lastLeftVisible: true,
         lastRightVisible: true,
@@ -2219,19 +2587,42 @@ export class BattleRenderer {
     }
 
     bundle.root.visible = true;
+    const bossTex = this.sprites.getTexture('boss_giant_spider');
+    if (bundle.spriteMat.map !== bossTex) {
+      bundle.spriteMat.map = bossTex;
+      bundle.spriteMat.needsUpdate = true;
+    }
+    const bossH = 5.4;
+    const bossAspect = this.sprites.getAspect('boss_giant_spider');
     const isDying = snap.boss.dyingProgress !== undefined;
+    const hoverY = Math.sin(snap.time * 2.2) * 0.18;
     const chargeShake =
       isDying
         ? Math.sin(snap.time * 68) * 0.22
         : snap.boss.attackCharge > 0.1
           ? Math.sin(snap.time * 55) * 0.08 * snap.boss.attackCharge
           : 0;
-    bundle.root.position.set(
-      snap.boss.x + chargeShake,
-      Math.sin(snap.time * 2.2) * 0.18,
-      snap.boss.z
-    );
+    bundle.root.position.set(snap.boss.x + chargeShake, hoverY, snap.boss.z);
     bundle.root.rotation.z = isDying ? Math.sin(snap.time * 48) * 0.14 : 0;
+
+    const hitFlashing = snap.boss.hitFlash > 0.45;
+    const charging = snap.boss.attackCharge > 0.12;
+    const baseTint =
+      snap.boss.id === 'molten_dread'
+        ? '#ffd0b0'
+        : snap.boss.id === 'azure_valkyrie'
+          ? '#c0ecff'
+          : '#ececec';
+    bundle.spriteMat.color.set(
+      hitFlashing ? '#ffcaa0' : charging ? '#ff8e70' : baseTint
+    );
+
+    const squashX = hitFlashing ? 1.06 : 1.0;
+    const squashY = hitFlashing ? 0.94 : 1.0;
+    bundle.spriteMesh.scale.set(bossH * bossAspect * squashX, bossH * squashY, 1);
+    bundle.spriteMesh.position.set(0, bossH * 0.5, 0);
+    bundle.shadowMesh.position.set(0, 0.025 - hoverY, 0);
+    bundle.shadowMesh.scale.set(bossH * bossAspect * 0.95, 3.8, 1);
 
     const leftPart = snap.boss.parts.find((p) => p.side === 'left');
     const rightPart = snap.boss.parts.find((p) => p.side === 'right');
@@ -2251,17 +2642,20 @@ export class BattleRenderer {
     bundle.rightPart.visible = rightVisible;
     if (bundle.leftShieldRing) {
       bundle.leftShieldRing.visible = leftVisible;
+      bundle.leftShieldRing.position.set(-2.35, 1.9, 0.35);
       bundle.leftShieldRing.rotation.z = snap.time * 2.6;
       bundle.leftShieldRing.rotation.y = Math.sin(snap.time * 1.8) * 0.3;
     }
     if (bundle.rightShieldRing) {
       bundle.rightShieldRing.visible = rightVisible;
+      bundle.rightShieldRing.position.set(2.35, 1.9, 0.35);
       bundle.rightShieldRing.rotation.z = -snap.time * 2.6;
       bundle.rightShieldRing.rotation.y = -Math.sin(snap.time * 1.8) * 0.3;
     }
     if (bundle.leftPartHpGroup && bundle.leftPartHpFill) {
       const showL = leftVisible && Boolean(leftPart) && leftPart!.hpRatio < 0.998;
       bundle.leftPartHpGroup.visible = showL;
+      bundle.leftPartHpGroup.position.set(-2.35, 3.35, 0.35);
       if (showL && leftPart) {
         const r = Math.max(0.02, Math.min(1, leftPart.hpRatio));
         bundle.leftPartHpFill.scale.x = r;
@@ -2271,6 +2665,7 @@ export class BattleRenderer {
     if (bundle.rightPartHpGroup && bundle.rightPartHpFill) {
       const showR = rightVisible && Boolean(rightPart) && rightPart!.hpRatio < 0.998;
       bundle.rightPartHpGroup.visible = showR;
+      bundle.rightPartHpGroup.position.set(2.35, 3.35, 0.35);
       if (showR && rightPart) {
         const r = Math.max(0.02, Math.min(1, rightPart.hpRatio));
         bundle.rightPartHpFill.scale.x = r;
@@ -2278,28 +2673,14 @@ export class BattleRenderer {
       }
     }
     if (bundle.auraRing) {
+      bundle.auraRing.position.y = 0.08 - hoverY;
       bundle.auraRing.rotation.y = -snap.time * 0.9;
       const auraPulse = 1.0 + Math.sin(snap.time * 4.5) * 0.05;
       bundle.auraRing.scale.setScalar(auraPulse);
     }
     if (bundle.jetFlames) {
-      const jetPulse = 0.85 + Math.sin(snap.time * 28) * 0.25;
       for (const jf of bundle.jetFlames) {
-        jf.scale.set(1, 1, jetPulse);
-      }
-    }
-
-    const coreScale = isDying
-      ? 1.55 + Math.sin(snap.time * 32) * 0.25
-      : snap.boss.brokenState
-        ? 1.32 + Math.sin(snap.time * 14) * 0.16
-        : 1.0 + snap.boss.attackCharge * 0.25;
-    bundle.core.scale.setScalar(coreScale);
-
-    if (bundle.weaponRig) {
-      bundle.weaponRig.rotation.y = Math.sin(snap.time * 1.1) * 0.12;
-      if (snap.boss.attackCharge > 0.1) {
-        bundle.weaponRig.position.z = Math.sin(snap.time * 60) * 0.06 * snap.boss.attackCharge;
+        jf.visible = false;
       }
     }
 
@@ -2316,32 +2697,6 @@ export class BattleRenderer {
       );
     }
 
-    // 被弾フラッシュ（装甲色が白飛びしないよう控えめな橙閃光）＆攻撃前チャージ発光
-    const hitFlashing = snap.boss.hitFlash > 0.45;
-    const charging = snap.boss.attackCharge > 0.12;
-    for (const target of bundle.emissiveTargets) {
-      if (hitFlashing) {
-        if (target.isEmissivePart) {
-          target.mat.emissive.copy(target.baseEmissive);
-          target.mat.emissiveIntensity = target.baseIntensity + 0.35;
-        } else {
-          target.mat.emissive.set('#ea580c');
-          target.mat.emissiveIntensity = 0.15;
-        }
-      } else if (charging) {
-        if (target.isEmissivePart) {
-          target.mat.emissive.set('#ff4500');
-          target.mat.emissiveIntensity = target.baseIntensity + snap.boss.attackCharge * 0.9;
-        } else {
-          target.mat.emissive.set('#991b1b');
-          target.mat.emissiveIntensity = 0.22 * snap.boss.attackCharge;
-        }
-      } else {
-        target.mat.emissive.copy(target.baseEmissive);
-        target.mat.emissiveIntensity = target.baseIntensity;
-      }
-    }
-
     // コア破壊／シールド崩壊時の大きな白い照準レティクル「◎＋×」
     const showBreakReticle =
       !isDying && (snap.boss.brokenState || snap.boss.shieldsRemaining === 0);
@@ -2349,8 +2704,8 @@ export class BattleRenderer {
     if (showBreakReticle) {
       this.bossBreakReticle.position.set(
         snap.boss.x,
-        2.05 + Math.sin(snap.time * 2.2) * 0.18,
-        snap.boss.z + 2.1
+        2.15 + Math.sin(snap.time * 2.2) * 0.18,
+        snap.boss.z + 0.8
       );
       const rScale = 3.1 + Math.sin(snap.time * 12) * 0.25;
       this.bossBreakReticle.scale.set(rScale, rScale, 1);
@@ -2432,6 +2787,9 @@ export class BattleRenderer {
 
   private updateShockwavesAndCrosses(dt: number, snap: FrameSnapshot): void {
     for (const ev of snap.shockwaveEvents) {
+      if (ev.maxRadius >= 2.2) {
+        this.spawnExplosionSprite(ev.x, 1.25, ev.z, ev.maxRadius * 1.45);
+      }
       const slot = this.shockwaves.find((s) => !s.active);
       if (!slot) break;
       slot.active = true;
@@ -2462,11 +2820,13 @@ export class BattleRenderer {
       if (!slot) break;
       slot.active = true;
       slot.life = 0;
-      slot.mat.color.set(hc.color);
-      slot.group.position.set(hc.x, hc.y, hc.z + 0.35);
-      slot.group.rotation.z = Math.random() * Math.PI;
-      slot.group.scale.setScalar(0.95);
-      slot.group.visible = true;
+      slot.mat.color.set(hc.color === '#ffffff' ? '#ffffff' : '#f8fafc');
+      slot.mat.rotation = Math.random() * Math.PI * 2;
+      slot.mat.opacity = 1.0;
+      slot.sprite.position.set(hc.x, hc.y, hc.z + 0.4);
+      slot.baseScale = 1.25 + Math.random() * 0.4;
+      slot.sprite.scale.setScalar(slot.baseScale * 0.75);
+      slot.sprite.visible = true;
     }
 
     for (const c of this.hitCrosses) {
@@ -2474,12 +2834,12 @@ export class BattleRenderer {
       c.life += dt;
       if (c.life >= c.maxLife) {
         c.active = false;
-        c.group.visible = false;
+        c.sprite.visible = false;
         continue;
       }
       const t = c.life / c.maxLife;
-      c.group.scale.setScalar(0.95 + t * 0.55);
-      c.mat.opacity = 1 - t;
+      c.sprite.scale.setScalar(c.baseScale * (0.75 + t * 0.65));
+      c.mat.opacity = 1 - t * t;
     }
   }
 
@@ -2554,71 +2914,60 @@ export class BattleRenderer {
     }
   }
 
+  private updateRainArrowsAndExplosions(dt: number, snap: FrameSnapshot): void {
+    const airActive = Math.max(snap.manualSupportActive, snap.airstrikeActive);
+    if (airActive > 0) {
+      this.rainSpawnTimer -= dt;
+      while (this.rainSpawnTimer <= 0) {
+        this.rainSpawnTimer += 0.032;
+        const slot = this.rainArrowPool.find((a) => !a.active);
+        if (!slot) break;
+        slot.active = true;
+        slot.x = (Math.random() - 0.5) * 9.0;
+        slot.y = 14 + Math.random() * 4;
+        slot.z = -30 + Math.random() * 24;
+        slot.vx = (Math.random() - 0.5) * 3.0;
+        slot.vy = -34 - Math.random() * 8;
+        slot.vz = -16 - Math.random() * 5;
+        slot.mesh.visible = true;
+        slot.mesh.scale.set(0.85, 3.2, 1);
+      }
+    } else {
+      this.rainSpawnTimer = 0;
+    }
+
+    for (const a of this.rainArrowPool) {
+      if (!a.active) continue;
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+      a.z += a.vz * dt;
+      a.mesh.position.set(a.x, a.y, a.z);
+      const yaw = Math.atan2(-a.vx, -a.vz);
+      a.mesh.rotation.set(-Math.PI * 0.22, yaw, 0);
+      if (a.y <= 0.45) {
+        a.active = false;
+        a.mesh.visible = false;
+        this.spawnExplosionSprite(a.x, 1.2, a.z, 3.6);
+      }
+    }
+
+    for (const ex of this.explosionPool) {
+      if (!ex.active) continue;
+      ex.life += dt;
+      if (ex.life >= ex.maxLife) {
+        ex.active = false;
+        ex.sprite.visible = false;
+        continue;
+      }
+      const t = ex.life / ex.maxLife;
+      const sc = ex.maxScale * (0.35 + Math.sin(Math.min(1, t * 1.4) * Math.PI * 0.5) * 0.65);
+      ex.sprite.scale.setScalar(sc);
+      ex.mat.opacity = t > 0.35 ? Math.max(0, 1 - (t - 0.35) / 0.65) : 1;
+    }
+  }
+
   private setupCaptainEvolutionRig(): void {
     this.captainEvoRig = new THREE.Group();
-
-    const goldArmorMat = new THREE.MeshStandardMaterial({
-      color: '#facc15',
-      emissive: '#d97706',
-      emissiveIntensity: 0.72,
-      metalness: 0.78,
-      roughness: 0.22,
-    });
-    const crimsonArmorMat = new THREE.MeshStandardMaterial({
-      color: '#dc2626',
-      emissive: '#7f1d1d',
-      emissiveIntensity: 0.35,
-      metalness: 0.45,
-      roughness: 0.35,
-    });
-    const darkWoodMat = new THREE.MeshStandardMaterial({
-      color: '#1c1917',
-      roughness: 0.65,
-    });
-    const bannerMat = new THREE.MeshBasicMaterial({
-      color: '#dc2626',
-      side: THREE.DoubleSide,
-    });
-    const bannerGoldMat = new THREE.MeshBasicMaterial({
-      color: '#facc15',
-      side: THREE.DoubleSide,
-    });
-
-    // Tier 1（大将 / 1.22x）：巨大な金鍬形前立＋吹き返し＋背中の旗指物＋足元回転陣
-    this.evoRigTier1 = new THREE.Group();
-    for (const side of [-1, 1] as const) {
-      // 大鍬形（U字の大きく張り出した黄金ツノ）
-      const horn = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.56, 0.06), goldArmorMat);
-      horn.position.set(side * 0.22, 1.88, -0.22);
-      horn.rotation.z = side * -0.42;
-      horn.rotation.y = side * 0.16;
-      const hornTip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.06), goldArmorMat);
-      hornTip.position.set(side * 0.31, 2.16, -0.2);
-      hornTip.rotation.z = side * 0.12;
-      // 兜の吹き返し
-      const fukigaeshi = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.18), crimsonArmorMat);
-      fukigaeshi.position.set(side * 0.34, 1.46, -0.02);
-      fukigaeshi.rotation.z = side * -0.25;
-      this.evoRigTier1.add(horn, hornTip, fukigaeshi);
-    }
-    const maedateGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), goldArmorMat);
-    maedateGem.position.set(0, 1.68, -0.24);
-    this.evoRigTier1.add(maedateGem);
-
-    // 背中の旗指物（のぼり旗：朱地に金紋）
-    const poleV = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.78, 6), darkWoodMat);
-    poleV.position.set(0.18, 1.62, 0.34);
-    const poleH = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.04, 0.04), darkWoodMat);
-    poleH.position.set(0.45, 2.48, 0.34);
-    const flagCloth = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 1.18), bannerMat);
-    flagCloth.position.set(0.45, 1.88, 0.34);
-    flagCloth.rotation.y = Math.PI * 0.18;
-    const flagCrest = new THREE.Mesh(new THREE.CircleGeometry(0.14, 12), bannerGoldMat);
-    flagCrest.position.set(0.45, 2.02, 0.355);
-    flagCrest.rotation.y = Math.PI * 0.18;
-    this.evoRigTier1.add(poleV, poleH, flagCloth, flagCrest);
-    this.evoThrusterFlames.push(flagCloth, flagCrest);
-
     this.evoFootRing = new THREE.Mesh(
       new THREE.RingGeometry(0.66, 0.82, 24),
       new THREE.MeshBasicMaterial({
@@ -2632,121 +2981,8 @@ export class BattleRenderer {
     );
     this.evoFootRing.rotation.x = -Math.PI / 2;
     this.evoFootRing.position.y = 0.05;
-    this.evoRigTier1.add(this.evoFootRing);
-    this.evoRigTier1.visible = false;
-    this.captainEvoRig.add(this.evoRigTier1);
-
-    // Tier 2（鬼将軍 / 1.45x）：朱金大鎧大袖（多段肩当て）＋背後に燃える金炎オーラ＋2霊玉
-    this.evoRigTier2 = new THREE.Group();
-    const flameUpperGeo = new THREE.BoxGeometry(1.12, 0.36, 0.08);
-    const flameLowerGeo = new THREE.BoxGeometry(0.84, 0.24, 0.07);
-    for (const side of [-1, 1] as const) {
-      // 二段重ねの大袖
-      const oosodeTop = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.5), crimsonArmorMat);
-      oosodeTop.position.set(side * 0.62, 1.06, -0.02);
-      oosodeTop.rotation.z = side * -0.22;
-      const oosodeRim = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.09, 0.52), goldArmorMat);
-      oosodeRim.position.set(side * 0.64, 0.92, -0.02);
-      oosodeRim.rotation.z = side * -0.22;
-      this.evoRigTier2.add(oosodeTop, oosodeRim);
-
-      // 金炎オーラ翼
-      const m1 = new THREE.MeshBasicMaterial({
-        color: '#f97316',
-        transparent: true,
-        opacity: 0.84,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const m2 = new THREE.MeshBasicMaterial({
-        color: '#fde047',
-        transparent: true,
-        opacity: 0.8,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      this.evoWingMats.push(m1, m2);
-
-      const wUpper = new THREE.Mesh(flameUpperGeo, m1);
-      wUpper.position.set(side * 0.78, 1.38, 0.36);
-      wUpper.rotation.z = side * 0.45;
-      wUpper.rotation.y = side * -0.22;
-
-      const wLower = new THREE.Mesh(flameLowerGeo, m2);
-      wLower.position.set(side * 0.64, 1.04, 0.38);
-      wLower.rotation.z = side * 0.18;
-      wLower.rotation.y = side * -0.18;
-
-      this.evoRigTier2.add(wUpper, wLower);
-      if (side < 0) this.evoWingsLeft.push(wUpper, wLower);
-      else this.evoWingsRight.push(wUpper, wLower);
-    }
-
-    // 周囲を回る霊玉（計4基、Tier2で2つ・Tier3で4つ）
-    const orbCoreGeo = new THREE.OctahedronGeometry(0.16, 0);
-    const orbMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
-    for (let i = 0; i < 4; i++) {
-      const bit = new THREE.Group();
-      const bMesh = new THREE.Mesh(orbCoreGeo, orbMat);
-      const bRing = new THREE.Mesh(
-        new THREE.TorusGeometry(0.24, 0.032, 6, 16),
-        new THREE.MeshBasicMaterial({
-          color: i % 2 === 0 ? '#38bdf8' : '#facc15',
-          transparent: true,
-          opacity: 0.9,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      bit.add(bMesh, bRing);
-      bit.visible = false;
-      this.evoOrbitBits.push(bit);
-      if (i < 2) this.evoRigTier2.add(bit);
-    }
-    this.evoRigTier2.visible = false;
-    this.captainEvoRig.add(this.evoRigTier2);
-
-    // Tier 3（天下人 / 1.70x）：背後の雷神の太鼓光輪（黄金リング＋8個の和太鼓）＋追加霊玉2基
-    this.evoRigTier3 = new THREE.Group();
-    this.evoHaloGroup = new THREE.Group();
-    this.evoHaloGroup.position.set(0, 1.38, 0.44);
-    const raijinRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.02, 0.048, 8, 36),
-      new THREE.MeshBasicMaterial({
-        color: '#facc15',
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    this.evoHaloGroup.add(raijinRing);
-    const drumBodyMat = new THREE.MeshStandardMaterial({
-      color: '#b91c1c',
-      emissive: '#7f1d1d',
-      emissiveIntensity: 0.4,
-      metalness: 0.35,
-    });
-    const drumSkinMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
-    const drumGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.12, 8);
-    drumGeo.rotateX(Math.PI / 2);
-    const skinGeo = new THREE.CircleGeometry(0.11, 8);
-    for (let d = 0; d < 8; d++) {
-      const ang = (d * Math.PI * 2) / 8;
-      const drum = new THREE.Group();
-      drum.position.set(Math.cos(ang) * 1.02, Math.sin(ang) * 1.02, 0);
-      const body = new THREE.Mesh(drumGeo, drumBodyMat);
-      const skinFront = new THREE.Mesh(skinGeo, drumSkinMat);
-      skinFront.position.z = 0.065;
-      drum.add(body, skinFront);
-      this.evoHaloGroup.add(drum);
-    }
-    this.evoRigTier3.add(this.evoHaloGroup);
-    if (this.evoOrbitBits[2]) this.evoRigTier3.add(this.evoOrbitBits[2]);
-    if (this.evoOrbitBits[3]) this.evoRigTier3.add(this.evoOrbitBits[3]);
-    this.evoRigTier3.visible = false;
-    this.captainEvoRig.add(this.evoRigTier3);
-
+    this.captainEvoRig.add(this.evoFootRing);
+    this.captainEvoRig.visible = false;
     this.scene.add(this.captainEvoRig);
   }
 
@@ -2754,83 +2990,31 @@ export class BattleRenderer {
     dt: number,
     snap: FrameSnapshot,
     tier: 0 | 1 | 2 | 3,
-    effectiveScale: number,
-    capBob: number
+    _effectiveScale: number,
+    _capBob: number
   ): void {
     const show = snap.cameraMode === 'battle' && tier >= 1;
     this.captainEvoRig.visible = show;
     if (!show) return;
 
-    this.captainEvoRig.position.set(snap.playerX, capBob, 0);
-    this.captainEvoRig.rotation.copy(this.captainGroup.rotation);
-    this.captainEvoRig.scale.setScalar(effectiveScale);
-
-    this.evoRigTier1.visible = tier >= 1;
-    this.evoRigTier2.visible = tier >= 2;
-    this.evoRigTier3.visible = tier >= 3;
-
-    // 旗指物のはためき＆足元回転陣
-    for (let i = 0; i < this.evoThrusterFlames.length; i++) {
-      const flag = this.evoThrusterFlames[i];
-      flag.rotation.y = Math.PI * 0.18 + Math.sin(snap.time * 11) * 0.16;
-    }
+    this.captainEvoRig.position.set(snap.playerX, 0.02, 0);
     this.evoFootRing.rotation.z = snap.time * 2.8;
-    const invRing = 1 / Math.max(1, this.captainScaleMult * 0.72);
-    this.evoFootRing.scale.setScalar(invRing);
 
-    // 鬼将軍金炎オーラ＆霊玉公転
-    if (tier >= 2) {
-      const flap = Math.sin(snap.time * 5.8) * 0.14;
-      for (const w of this.evoWingsLeft) w.rotation.y = 0.22 + flap;
-      for (const w of this.evoWingsRight) w.rotation.y = -0.22 - flap;
-      if (tier >= 3) {
-        const pulse = 0.8 + Math.sin(snap.time * 8) * 0.18;
-        this.evoWingMats[0]?.color.set('#facc15');
-        this.evoWingMats[2]?.color.set('#facc15');
-        this.evoWingMats[1]?.color.set('#fef08a');
-        this.evoWingMats[3]?.color.set('#fef08a');
-        for (const m of this.evoWingMats) m.opacity = pulse;
-      } else {
-        this.evoWingMats[0]?.color.set('#f97316');
-        this.evoWingMats[2]?.color.set('#f97316');
-        this.evoWingMats[1]?.color.set('#fde047');
-        this.evoWingMats[3]?.color.set('#fde047');
-      }
-
-      const activeBits = tier >= 3 ? 4 : 2;
-      for (let i = 0; i < this.evoOrbitBits.length; i++) {
-        const bit = this.evoOrbitBits[i];
-        bit.visible = i < activeBits;
-        if (!bit.visible) continue;
-        const ang = snap.time * 2.8 + (i * Math.PI * 2) / activeBits;
-        bit.position.set(
-          Math.cos(ang) * 1.15,
-          1.26 + Math.sin(ang * 2) * 0.22,
-          Math.sin(ang) * 0.68
-        );
-        bit.rotation.y = -ang;
-        bit.rotation.x = snap.time * 4;
-      }
-    }
-
-    // 天下人：雷神の太鼓光輪回転＆上昇する金粉オーラ粒子
-    if (tier >= 3) {
-      this.evoHaloGroup.rotation.z = snap.time * 1.45;
-      if (Math.random() < Math.min(0.45, dt * 18)) {
-        const slot = this.particles.find((p) => !p.active);
-        if (slot) {
-          slot.active = true;
-          slot.life = 0;
-          slot.maxLife = 0.5;
-          slot.x = snap.playerX + (Math.random() - 0.5) * 1.2;
-          slot.y = 0.25 + Math.random() * 0.45;
-          slot.z = (Math.random() - 0.5) * 0.7;
-          slot.vx = (Math.random() - 0.5) * 0.8;
-          slot.vy = 5.5 + Math.random() * 3.5;
-          slot.vz = (Math.random() - 0.5) * 0.8;
-          slot.size = 0.12;
-          slot.color.set(Math.random() < 0.7 ? '#facc15' : '#fef08a');
-        }
+    // 天下人：舞い上がる黄金粒子オーラ
+    if (tier >= 3 && Math.random() < Math.min(0.45, dt * 18)) {
+      const slot = this.particles.find((p) => !p.active);
+      if (slot) {
+        slot.active = true;
+        slot.life = 0;
+        slot.maxLife = 0.5;
+        slot.x = snap.playerX + (Math.random() - 0.5) * 1.4;
+        slot.y = 0.25 + Math.random() * 0.45;
+        slot.z = (Math.random() - 0.5) * 0.7;
+        slot.vx = (Math.random() - 0.5) * 0.8;
+        slot.vy = 5.5 + Math.random() * 3.5;
+        slot.vz = (Math.random() - 0.5) * 0.8;
+        slot.size = 0.12;
+        slot.color.set(Math.random() < 0.7 ? '#facc15' : '#fef08a');
       }
     }
   }
@@ -2932,6 +3116,7 @@ export class BattleRenderer {
   dispose(): void {
     this.bloomPass?.dispose();
     this.composer?.dispose();
+    this.sprites.dispose();
     this.textures.dispose();
     this.renderer.dispose();
   }

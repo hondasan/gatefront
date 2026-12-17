@@ -1,6 +1,7 @@
 import { EQUIPMENT_MAP } from '../data/equipment';
 import type {
   BulletSnapshotItem,
+  BulletSpriteKind,
   FloatingTextEvent,
   HitCrossEvent,
   HomingMissileSnapshot,
@@ -44,6 +45,7 @@ export interface ActiveBullet {
   helixAmp?: number;
   helixPhase?: number;
   isCrit?: boolean;
+  spriteKind?: BulletSpriteKind;
   flightTime: number;
 }
 
@@ -497,6 +499,16 @@ export class CombatSystem {
           (activeDef?.combatParams.pierce ?? 0) +
           (bulletTypes.includes('bullet_phase') ? 2 : 0) +
           awakePierceAdd;
+        const isSlashWave =
+          basePierce > 0 ||
+          activeDef?.modelShape === 'beam' ||
+          activeDef?.modelShape === 'railgun' ||
+          activeDef?.modelShape === 'sniper' ||
+          activeDef?.modelShape === 'helix' ||
+          activeDef?.modelShape === 'wave' ||
+          Boolean(activeDef?.combatParams.boomerang) ||
+          awakeTier >= 1 ||
+          (this.combo >= 10 && this.fusionIndex % 3 === 0);
         this.pushBullet({
           x: playerX + offset * captainScaleMult,
           y: 0.88 * (0.72 + 0.28 * captainScaleMult),
@@ -511,6 +523,7 @@ export class CombatSystem {
           scale: bulletScale,
           hitWidthMul,
           dotDps,
+          spriteKind: isSlashWave ? 'slash_gold' : 'shogun_gold',
           isBeam:
             activeDef?.modelShape === 'beam' ||
             activeDef?.modelShape === 'railgun' ||
@@ -606,6 +619,7 @@ export class CombatSystem {
           hasFrost: bulletTypes.includes('bullet_frost'),
           hasSplit: false,
           isSplitChild: false,
+          spriteKind: 'ashigaru_arrow',
           flightTime: 0,
         });
         outcome.shotsFired++;
@@ -1656,6 +1670,7 @@ export class CombatSystem {
       scale: b.scale,
       widthScale: b.hitWidthMul > 1 ? b.hitWidthMul : undefined,
       isBeam: b.isBeam,
+      spriteKind: b.spriteKind,
     }));
   }
 }
