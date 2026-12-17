@@ -101,7 +101,7 @@ const JACKPOT_STEPS = [
   { label: '×2', mul: 2, add: 0 },
 ] as const;
 
-const PHASE_DISTANCES = [48, 54, 46, 52] as const;
+const PHASE_DISTANCES = [56, 74, 64, 88] as const;
 
 export class GateSystem {
   gates: ActiveGate[] = [];
@@ -142,7 +142,8 @@ export class GateSystem {
     tier: number,
     rng: SeededRandom,
     ownedPrimaryIds?: string[],
-    mysteryRateMul: number = 1.0
+    mysteryRateMul: number = 1.0,
+    currentDistance: number = 120
   ): void {
     this.spawnDistanceAccum += distanceDelta;
     const threshold =
@@ -157,7 +158,7 @@ export class GateSystem {
         return;
       }
       this.spawnPhase = (this.spawnPhase + 1) % PHASE_DISTANCES.length;
-      this.spawnPair(tier, rng, -54, ownedPrimaryIds, mysteryRateMul);
+      this.spawnPair(tier, rng, -54, ownedPrimaryIds, mysteryRateMul, currentDistance);
     }
   }
 
@@ -227,12 +228,15 @@ export class GateSystem {
     rng: SeededRandom,
     z: number = -54,
     ownedPrimaryIds: string[] = ['primary_blue_falcon'],
-    mysteryRateMul: number = 1.0
+    mysteryRateMul: number = 1.0,
+    currentDistance: number = 120
   ): void {
     this.spawnedPairCount += 1;
     const phase = this.spawnPhase;
+    const allowRed = currentDistance >= 100 || tier >= 2;
+    const allowSkillAndMystery = currentDistance >= 220 || tier >= 2;
 
-    // 序盤1〜2回目のゲートで必ず未所持の主武器ゲートを出現させる
+    // 序盤1〜2回目のゲートで必ず未所持の主武器鳥居を出現させる
     if (
       !this.grantedStarterWeapon &&
       (this.spawnedPairCount === 2 || (this.spawnedPairCount === 1 && rng.next() < 0.45))
@@ -252,22 +256,21 @@ export class GateSystem {
         tier,
         rng,
         weaponGate.visualType,
-        mysteryRateMul
+        mysteryRateMul,
+        allowRed,
+        allowSkillAndMystery
       );
       this.gates.push(weaponOnLeft ? weaponGate : altGate, weaponOnLeft ? altGate : weaponGate);
       return;
     }
 
-    // 序盤3〜4回目のゲートで特殊スキル（またはミステリー）ゲートを確実に体験できるようにする
-    if (
-      !this.grantedStarterRogueSkill &&
-      (this.spawnedPairCount === 4 || (this.spawnedPairCount === 3 && rng.next() < 0.6))
-    ) {
+    // 中盤以降（220m〜）で奥義鳥居・妖鳥居を体験できるようにする
+    if (allowSkillAndMystery && !this.grantedStarterRogueSkill) {
       this.grantedStarterRogueSkill = true;
       const skillOnLeft = rng.next() < 0.5;
       const skillGate = this.createRogueSkillGate(skillOnLeft ? -2.35 : 2.35, z, tier, rng);
       const altGate =
-        rng.next() < 0.4
+        rng.next() < 0.45
           ? this.createMysteryGate(skillOnLeft ? 2.35 : -2.35, z, tier)
           : this.createRandomGate(
               skillOnLeft ? 2.35 : -2.35,
@@ -275,13 +278,15 @@ export class GateSystem {
               tier,
               rng,
               'skill',
-              mysteryRateMul
+              mysteryRateMul,
+              allowRed,
+              allowSkillAndMystery
             );
       this.gates.push(skillOnLeft ? skillGate : altGate, skillOnLeft ? altGate : skillGate);
       return;
     }
 
-    // Phase 2: 護衛付き高報酬ゲート（片方に ×2・装備・装甲など、手前にバリケードまたはエリート護衛配置）
+    // Phase 2: 護衛付き高報酬鳥居
     if (phase === 2) {
       const highOnLeft = rng.next() < 0.5;
       const highX = highOnLeft ? -2.35 : 2.35;
@@ -293,7 +298,9 @@ export class GateSystem {
         tier,
         rng,
         highGate.visualType,
-        mysteryRateMul
+        mysteryRateMul,
+        allowRed,
+        allowSkillAndMystery
       );
       this.gates.push(highOnLeft ? highGate : otherGate, highOnLeft ? otherGate : highGate);
       this.pendingGuardSpawns.push({
@@ -304,9 +311,9 @@ export class GateSystem {
       return;
     }
 
-    // Phase 3: 戦術選択（第2段以降は両赤カウントアップ or トレードオフ vs 回復・支援）
+    // Phase 3: 戦術選択（100m以降は両赤浄化鳥居あり、100m未満は良鳥居2択）
     if (phase === 3) {
-      if (tier >= 2 && rng.next() < 0.48) {
+      if (allowRed && tier >= 2 && rng.next() < 0.48) {
         const leftRed = this.createRedCountUpGate(-2.35, z, tier, rng);
         const rightRed = this.createRedCountUpGate(2.35, z, tier, rng);
         this.gates.push(leftRed, rightRed);
@@ -319,8 +326,26 @@ export class GateSystem {
       return;
     }
 
-    const leftGate = this.createRandomGate(-2.35, z, tier, rng, undefined, mysteryRateMul);
-    const rightGate = this.createRandomGate(2.35, z, tier, rng, leftGate.visualType, mysteryRateMul);
+    const leftGate = this.createRandomGate(
+      -2.35,
+      z,
+      tier,
+      rng,
+      undefined,
+      mysteryRateMul,
+      allowRed,
+      allowSkillAndMystery
+    );
+    const rightGate = this.createRandomGate(
+      2.35,
+      z,
+      tier,
+      rng,
+      leftGate.visualType,
+      mysteryRateMul,
+      allowRed,
+      allowSkillAndMystery
+    );
     this.gates.push(leftGate, rightGate);
   }
 
@@ -736,30 +761,32 @@ export class GateSystem {
     tier: number,
     rng: SeededRandom,
     avoidType?: GateVisualType,
-    mysteryRateMul: number = 1.0
+    mysteryRateMul: number = 1.0,
+    allowRed: boolean = true,
+    allowSkillAndMystery: boolean = true
   ): ActiveGate {
     const roll = rng.next();
     let visualType: GateVisualType;
 
-    const mysteryChance = Math.min(0.24, 0.08 * mysteryRateMul);
-    if (roll < mysteryChance && avoidType !== 'mystery') {
+    const mysteryChance = allowSkillAndMystery ? Math.min(0.24, 0.08 * mysteryRateMul) : 0;
+    if (allowSkillAndMystery && roll < mysteryChance && avoidType !== 'mystery') {
       return this.createMysteryGate(x, z, tier);
     }
-    if (roll < mysteryChance + 0.1 && avoidType !== 'skill') {
+    if (allowSkillAndMystery && roll < mysteryChance + 0.1 && avoidType !== 'skill') {
       return this.createRogueSkillGate(x, z, tier, rng);
     }
     if (roll < mysteryChance + 0.12 && avoidType !== 'jackpot') {
       return this.createJackpotGate(x, z, tier);
     }
-    if (roll < 0.44) {
+    if (allowRed && roll < 0.44) {
       visualType = 'red';
     } else if (roll < 0.64) {
       visualType = 'blue';
-    } else if (roll < 0.82) {
+    } else if (roll < 0.84) {
       visualType = 'green';
-    } else if (roll < 0.9) {
+    } else if (roll < 0.91) {
       visualType = 'weapon';
-    } else if (roll < 0.95) {
+    } else if (roll < 0.96) {
       visualType = 'subweapon';
     } else {
       visualType = 'summon';
@@ -777,10 +804,9 @@ export class GateSystem {
 
     if (visualType === 'blue') {
       const bluePool: Array<{ kind: GateEffectKind; value: number }> = [
-        { kind: 'soldiers', value: rng.int(2, 3) },
-        { kind: 'fire_rate', value: 15 },
+        { kind: 'soldiers', value: rng.pick([3, 5]) },
+        { kind: 'fire_rate', value: rng.pick([20, 22]) },
         { kind: 'support_charge', value: 35 },
-        { kind: 'airstrike', value: 1 },
       ];
       const pick = rng.pick(bluePool);
       return this.makePositiveGate(x, z, tier, 'blue', pick.kind, pick.value);
@@ -789,12 +815,11 @@ export class GateSystem {
     if (visualType === 'green') {
       const greenPool: Array<{ kind: GateEffectKind; value: number }> = [
         { kind: 'bullets', value: 1 },
-        { kind: 'max_hp', value: 25 },
-        { kind: 'hp_heal', value: 30 },
+        { kind: 'max_hp', value: 22 },
+        { kind: 'hp_heal', value: 32 },
         { kind: 'armor_add', value: 1 },
-        { kind: 'damage', value: 18 },
+        { kind: 'damage', value: 22 },
         { kind: 'range', value: 3 },
-        { kind: 'legion_damage', value: 20 },
       ];
       const pick = rng.pick(greenPool);
       return this.makePositiveGate(x, z, tier, 'green', pick.kind, pick.value);
@@ -1097,15 +1122,15 @@ export class GateSystem {
   formatGateLabel(gate: ActiveGate): { top: string; main: string; sub: string } {
     if (gate.visualType === 'mystery') {
       return {
-        top: 'MYSTERY',
+        top: '妖鳥居',
         main: '?',
-        sub: '運命のランダム!',
+        sub: '吉凶のランダム!',
       };
     }
     if (gate.rogueSkillId && ROGUE_SKILL_MAP[gate.rogueSkillId]) {
       const sk = ROGUE_SKILL_MAP[gate.rogueSkillId];
       return {
-        top: '特殊スキル',
+        top: '奥義鳥居',
         main: sk.name,
         sub: sk.shortTag,
       };
@@ -1114,7 +1139,7 @@ export class GateSystem {
       const stepIdx = Math.max(0, Math.min(JACKPOT_STEPS.length - 1, gate.jackpotStep ?? 0));
       const info = JACKPOT_STEPS[stepIdx];
       return {
-        top: 'JACKPOT',
+        top: '大吉鳥居',
         main: info.label,
         sub: stepIdx < JACKPOT_STEPS.length - 1 ? '撃って昇格!' : 'MAX!',
       };
@@ -1127,11 +1152,11 @@ export class GateSystem {
           : eq.category === 'subweapon'
             ? '副武器'
             : eq.category === 'summon'
-              ? '召喚ユニット'
+              ? '式神・傀儡'
               : eq.category === 'bullet'
-                ? '弾種コア'
+                ? '霊弾コア'
                 : eq.category === 'armor'
-                  ? 'アーマー'
+                  ? '大鎧'
                   : '兵種';
       return { top, main: eq.name, sub: eq.roleTag };
     }
@@ -1139,69 +1164,69 @@ export class GateSystem {
     switch (gate.effectKind) {
       case 'soldiers':
         return {
-          top: gate.inverted ? '兵士(反転)' : '兵士',
+          top: gate.inverted ? '足軽(浄化)' : '足軽隊',
           main: gate.value >= 0 ? `+${gate.value}` : `${gate.value}`,
-          sub: gate.isNegative ? '撃って反転!' : '',
+          sub: gate.isNegative ? '撃って浄化!' : '',
         };
       case 'soldiers_mul':
         return {
-          top: '兵士倍増',
+          top: '足軽倍増',
           main: `×${Math.max(2, gate.value)}`,
           sub: '',
         };
       case 'fire_rate':
         return {
-          top: gate.inverted ? '連射(反転)' : '連射速度',
+          top: gate.inverted ? '連射(浄化)' : '連射速度',
           main: gate.value >= 0 ? `+${gate.value}%` : `${gate.value}%`,
-          sub: gate.isNegative ? '撃って反転!' : '',
+          sub: gate.isNegative ? '撃って浄化!' : '',
         };
       case 'airstrike':
         return {
-          top: '自動空爆',
+          top: '自動火矢',
           main: `+${gate.value}`,
           sub: '',
         };
       case 'bullets':
         return {
-          top: gate.inverted ? '弾数(反転)' : '弾数',
+          top: gate.inverted ? '弾数(浄化)' : '弾数',
           main: gate.isNegative ? '÷2' : `+${gate.value}`,
-          sub: gate.isNegative ? '未逆転 弾丸÷2' : '',
+          sub: gate.isNegative ? '未浄化 弾丸÷2' : '',
         };
       case 'bullets_mul':
         return {
-          top: gate.inverted ? '弾数(反転)' : '弾数',
+          top: gate.inverted ? '弾数(浄化)' : '弾数',
           main: gate.isNegative ? '÷2' : '×2',
-          sub: gate.isNegative ? '未逆転 弾丸÷2' : '',
+          sub: gate.isNegative ? '未浄化 弾丸÷2' : '',
         };
       case 'max_hp':
         return {
-          top: '最大HP',
+          top: '最大体力',
           main: `+${gate.value}`,
           sub: '',
         };
       case 'armor_add':
         return {
-          top: '装甲修復',
+          top: '大鎧修復',
           main: `+${gate.value}`,
           sub: '',
         };
       case 'hp_heal':
         return {
-          top: 'HP回復',
+          top: '体力回復',
           main: `+${gate.value}%`,
           sub: '',
         };
       case 'support_charge':
         return {
-          top: '支援チャージ',
+          top: '千本火矢',
           main: `+${gate.value}%`,
           sub: '',
         };
       case 'damage':
         return {
-          top: gate.inverted ? '攻撃力(反転)' : '攻撃力',
+          top: gate.inverted ? '攻撃力(浄化)' : '攻撃力',
           main: gate.value >= 0 ? `+${gate.value}%` : `${gate.value}%`,
-          sub: gate.isNegative ? '撃って反転!' : '',
+          sub: gate.isNegative ? '撃って浄化!' : '',
         };
       case 'range':
         return {
@@ -1211,7 +1236,7 @@ export class GateSystem {
         };
       case 'legion_damage':
         return {
-          top: '部隊火力',
+          top: '足軽火力',
           main: `+${gate.value}%`,
           sub: '',
         };
@@ -1289,7 +1314,7 @@ export class GateSystem {
             : state.soldiersCount * info.mul
           : state.soldiersCount + info.add;
       return {
-        label: 'JACKPOT兵士',
+        label: '足軽(大吉)',
         before: `${state.soldiersCount} 人`,
         after: `${next} 人`,
         positive: true,
@@ -1309,7 +1334,7 @@ export class GateSystem {
       case 'soldiers': {
         const next = Math.max(0, state.soldiersCount + best.value);
         return {
-          label: '兵士',
+          label: '足軽',
           before: `${state.soldiersCount}`,
           after: `${next} 人`,
           positive,
@@ -1321,7 +1346,7 @@ export class GateSystem {
             ? 2
             : state.soldiersCount * Math.max(2, best.value);
         return {
-          label: '兵士倍増',
+          label: '足軽倍増',
           before: `${state.soldiersCount} 人`,
           after: `${next} 人`,
           positive: true,
@@ -1329,29 +1354,29 @@ export class GateSystem {
       }
       case 'max_hp':
         return {
-          label: '最大HP',
+          label: '最大体力',
           before: `${state.maxHp}`,
           after: `${state.maxHp + best.value}`,
           positive,
         };
       case 'armor_add':
         return {
-          label: '装甲修復',
+          label: '大鎧修復',
           before: '装甲',
           after: `+${best.value} 層`,
           positive: true,
         };
       case 'hp_heal':
         return {
-          label: 'HP回復',
-          before: '現在HP',
+          label: '体力回復',
+          before: '現在体力',
           after: `+${best.value}% 回復`,
           positive: true,
         };
       case 'support_charge':
         return {
-          label: '支援チャージ',
-          before: '空爆ゲージ',
+          label: '千本火矢',
+          before: '必殺充填',
           after: `+${best.value}%`,
           positive: true,
         };

@@ -66,16 +66,10 @@ export function TitleScreen() {
   };
 
   return (
-    <div className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden bg-slate-950 p-3 sm:p-5">
-      {/* 専用キービジュアル全面背景 */}
-      <img
-        src="./title-cover.jpg"
-        alt="GATEFRONT キービジュアル"
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[56%_18%] md:object-[62%_center]"
-      />
-      {/* 視認性グラデーションオーバーレイ */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-950/35 to-slate-950/75" />
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-slate-950/55" />
+    <div className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden p-3 sm:p-5">
+      {/* リアルタイム3D和風背景を活かす透過グラデーション */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/75 via-slate-950/20 to-slate-950/65" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-slate-950/45" />
 
       {/* 上部バー */}
       <div className="relative z-10 flex items-start justify-between gap-2">
@@ -166,25 +160,25 @@ export function TitleScreen() {
       <div className="relative z-10 my-auto flex flex-col justify-between gap-3 md:flex-row md:items-center">
         {/* 中央左: GATEFRONT ロゴ＆出撃導線 */}
         <div className="flex max-w-md flex-col items-center gap-2.5 text-center md:items-start md:text-left">
-          <div className="flex items-center gap-2 text-[10px] font-black tracking-[0.28em] text-amber-300 sm:text-xs">
-            <span className="h-[2px] w-6 bg-amber-400" />
-            <span>TACTICAL SQUAD RUNNER</span>
-            <span className="h-[2px] w-6 bg-amber-400" />
+          <div className="flex items-center gap-2 text-[10px] font-black tracking-[0.22em] text-amber-300 sm:text-xs">
+            <span className="h-[2px] w-6 bg-red-500" />
+            <span>戦国妖怪 · 3Dゲートランナー</span>
+            <span className="h-[2px] w-6 bg-red-500" />
           </div>
 
           <h1 className="text-4xl font-black italic tracking-wider drop-shadow-[0_6px_18px_rgba(0,0,0,0.95)] sm:text-6xl">
-            <span className="bg-gradient-to-b from-white via-sky-200 to-sky-400 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-b from-amber-100 via-amber-300 to-orange-500 bg-clip-text text-transparent">
               GATE
             </span>
-            <span className="bg-gradient-to-b from-amber-200 via-amber-400 to-orange-500 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-b from-rose-200 via-red-400 to-red-600 bg-clip-text text-transparent">
               FRONT
             </span>
           </h1>
 
           {/* メインCTA + サブ導線 */}
           <div className="flex w-full max-w-[300px] flex-col items-center gap-2 pt-1 md:items-stretch">
-            <div className="hud-tag-trap border-t border-sky-400/50 bg-slate-900/90 px-4 py-0.5 text-[10px] font-black tracking-widest text-sky-200">
-              エンドレス戦線 · ソロ出撃
+            <div className="hud-tag-trap border-t border-amber-400/60 bg-slate-950/90 px-4 py-0.5 text-[10px] font-black tracking-widest text-amber-200">
+              無窮ノ戦線 · 単騎出陣
             </div>
 
             <button
@@ -193,9 +187,9 @@ export function TitleScreen() {
                 e.currentTarget.blur();
                 gameEngine.startNewRun();
               }}
-              className="btn-chamfer btn-shimmer relative -mt-2 flex w-full items-center justify-center gap-2 border-b-4 border-orange-600 bg-gradient-to-r from-amber-300 via-yellow-400 to-orange-400 px-6 py-3 text-lg font-black text-slate-950 shadow-[0_8px_28px_rgba(251,191,36,0.45)] transition hover:brightness-105 active:translate-y-0.5 sm:py-3.5"
+              className="btn-chamfer btn-shimmer relative -mt-2 flex w-full items-center justify-center gap-2 border-b-4 border-red-800 bg-gradient-to-r from-amber-300 via-yellow-400 to-orange-500 px-6 py-3 text-lg font-black text-slate-950 shadow-[0_8px_28px_rgba(251,191,36,0.45)] transition hover:brightness-105 active:translate-y-0.5 sm:py-3.5"
             >
-              <span>ゲーム開始</span>
+              <span>いざ出陣</span>
               <ChevronsRight className="h-5 w-5 stroke-[3]" />
             </button>
 
@@ -210,7 +204,7 @@ export function TitleScreen() {
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>
-                  途中再開（{save.activeRunSnapshot.distance}m / ボス×
+                  途中再開（{save.activeRunSnapshot.distance}m / 大妖怪×
                   {save.activeRunSnapshot.bossKills}）
                 </span>
               </button>
@@ -224,10 +218,10 @@ export function TitleScreen() {
                   gameEngine.audio.playClick();
                   gameStore.setModal('battleRecord');
                 }}
-                className="hud-panel flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-black text-sky-100 transition hover:border-sky-300 hover:bg-slate-800/90 sm:text-sm"
+                className="hud-panel flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-black text-amber-100 transition hover:border-amber-300 hover:bg-slate-800/90 sm:text-sm"
               >
-                <Crosshair className="h-4 w-4 text-sky-300" />
-                <span>戦闘記録</span>
+                <Crosshair className="h-4 w-4 text-amber-300" />
+                <span>戦歴</span>
               </button>
               <button
                 type="button"
@@ -236,16 +230,16 @@ export function TitleScreen() {
                   gameEngine.audio.playClick();
                   gameStore.setModal('baseUpgrade');
                 }}
-                className="hud-panel flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-black text-sky-100 transition hover:border-sky-300 hover:bg-slate-800/90 sm:text-sm"
+                className="hud-panel flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-black text-amber-100 transition hover:border-amber-300 hover:bg-slate-800/90 sm:text-sm"
               >
                 <Wrench className="h-4 w-4 text-amber-300" />
-                <span>基地強化</span>
+                <span>本陣強化</span>
               </button>
             </div>
           </div>
 
-          <p className="rounded bg-slate-950/70 px-3 py-1 text-[11px] font-medium text-sky-100/90">
-            ↔ 左右ドラッグ / ゲートタップ / A・D 移動 · 自動射撃
+          <p className="rounded bg-slate-950/70 px-3 py-1 text-[11px] font-medium text-amber-100/90">
+            ↔ 左右ドラッグ / 鳥居タップ / A・D 移動 · 自動射撃
           </p>
         </div>
 

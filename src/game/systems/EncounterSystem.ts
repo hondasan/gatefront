@@ -127,7 +127,7 @@ export class EncounterSystem {
       escapeTimer: params.escapeTimer,
       scoreValue: params.scoreValue ?? 120,
       supportValue: params.supportValue ?? 3.5,
-      contactDamage: params.contactDamage ?? 16,
+      contactDamage: params.contactDamage ?? (params.kind === 'supply_box' ? 0 : 16),
       hitFlash: 0,
       hitBounce: 0,
       burnTimer: 0,
@@ -269,8 +269,13 @@ export class EncounterSystem {
     const roll = rng.next();
     const eliteBonusThreshold = (options?.eliteRateMul ?? 1.0) > 1.2 && tier >= 2 ? 0.22 : 0.9;
 
-    if (roll < 0.46) {
-      // 道路左端〜右端まで広がる横一列〜複数列の「敵の壁」ロボット隊列
+    // 0〜200m：赤鬼・提灯お化け・丸太障害物・火薬樽・金色兵糧箱
+    // 200m〜：紫の土蜘蛛・妖弓兵（火矢射撃）・大盾の大鬼武者解禁
+    const allowSpider = distance >= 200 || tier >= 2;
+    const allowHeavyOni = distance >= 230 || tier >= 2;
+
+    if (roll < 0.44) {
+      // 横一列の赤鬼・骸骨足軽隊列
       const rowXSlices = dualSide
         ? [-3.8, -2.6, -1.5, 1.5, 2.6, 3.8]
         : [-1.1, 0, 1.1].map((ox) => Math.max(-4.3, Math.min(4.3, laneCenter + ox)));
@@ -284,15 +289,15 @@ export class EncounterSystem {
             vz: 7.4 + (tier - 1) * 0.12,
             maxHp: Math.round((tier === 1 ? 21 : tier === 2 ? 28 : 36) * hpScale),
             scoreValue: 115,
-            supportValue: 2.8,
+            supportValue: 3.4,
             contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
             scale: 1.0,
-            attackCooldown: 3.0 + (c % 3) * 0.8,
+            attackCooldown: 2.8 + (c % 3) * 0.75,
           });
         }
       }
-    } else if (roll < 0.66) {
-      // 紫小型クモ群（ジグザグ蛇行＋跳ねるステップ）
+    } else if (roll < 0.66 && allowSpider) {
+      // 200m以降：紫の土蜘蛛（クモ型妖怪）群
       const sides = dualSide ? [-2.4, 2.4] : [laneCenter];
       for (const sc of sides) {
         const count = dualSide ? 3 : tier === 1 ? 4 : 5;
@@ -303,16 +308,16 @@ export class EncounterSystem {
             z: -57 - i * 1.15,
             vx: 0,
             vz: (tier === 1 ? 8.2 : 8.8) + (tier - 1) * 0.14,
-            maxHp: Math.round((tier === 1 ? 15 : tier === 2 ? 20 : 26) * hpScale),
-            scoreValue: 135,
-            supportValue: 3.0,
-            contactDamage: tier <= 2 ? 11 + tier * 2 : 14 + tier * 3,
-            scale: 0.85,
+            maxHp: Math.round((tier === 1 ? 18 : tier === 2 ? 24 : 30) * hpScale),
+            scoreValue: 140,
+            supportValue: 3.6,
+            contactDamage: tier <= 2 ? 12 + tier * 2 : 15 + tier * 3,
+            scale: 0.9,
           });
         }
       }
     } else if (roll < 0.80) {
-      // 高位置を左右斜めにスウィープ飛行する航空ドローン
+      // 提灯お化け／妖弓兵（スウィープ飛行）
       const startLeft = rng.next() < 0.5;
       const droneCount = tier >= 3 ? 3 : 2;
       for (let i = 0; i < droneCount; i++) {
@@ -323,16 +328,15 @@ export class EncounterSystem {
           z: -55 - i * 2.4,
           vx: startLeft ? 2.2 : -2.2,
           vz: tier === 1 ? 7.4 : 7.8,
-          maxHp: Math.round((tier === 1 ? 28 : tier === 2 ? 36 : 46) * hpScale),
+          maxHp: Math.round((tier === 1 ? 26 : tier === 2 ? 36 : 46) * hpScale),
           scoreValue: 165,
-          supportValue: 3.5,
+          supportValue: 4.0,
           contactDamage: tier <= 2 ? 14 : 18 + tier * 3,
           scale: 0.95,
-          attackCooldown: (tier === 1 ? 2.1 : 1.65) + i * 0.65,
+          attackCooldown: (tier === 1 ? 2.1 : 1.6) + i * 0.65,
         });
       }
       if (dualSide) {
-        // 100m以降は反対レーンにも地上兵を並走させて両路防衛を強制
         for (const ox of [-3.3, -2.0, 2.0, 3.3]) {
           this.spawnEnemy({
             kind: 'robot',
@@ -341,21 +345,21 @@ export class EncounterSystem {
             vz: 7.4,
             maxHp: Math.round((tier === 1 ? 20 : 28) * hpScale),
             scoreValue: 115,
-            supportValue: 2.5,
+            supportValue: 3.0,
             contactDamage: 14,
           });
         }
       }
-    } else if ((roll < 0.90 && eliteBonusThreshold > 0.5) || tier === 1) {
-      // 警戒縞バリケード + 後続ロボ（100m以降は両側にも展開）
+    } else if ((roll < 0.91 && eliteBonusThreshold > 0.5) || !allowHeavyOni) {
+      // 中央で回転する丸太障害物 + 後続赤鬼
       this.spawnEnemy({
         kind: 'barricade',
-        x: laneCenter,
+        x: distance < 160 ? 0 : laneCenter,
         z: -57,
         vz: 7.8,
-        maxHp: Math.round((tier === 1 ? 56 : tier === 2 ? 78 : 95) * hpScale),
+        maxHp: Math.round((tier === 1 ? 52 : tier === 2 ? 75 : 92) * hpScale),
         scoreValue: 185,
-        supportValue: 3.0,
+        supportValue: 3.5,
         contactDamage: tier <= 2 ? 15 : 22 + tier * 3,
         scale: 1.15,
       });
@@ -368,13 +372,13 @@ export class EncounterSystem {
           vz: 7.6,
           maxHp: Math.round((tier === 1 ? 20 : 32) * hpScale),
           scoreValue: 120,
-          supportValue: 2.8,
+          supportValue: 3.2,
           contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
-          attackCooldown: 2.8,
+          attackCooldown: 2.7,
         });
       }
     } else {
-      // 250m (Tier 2) 以降からエリート枠：橙ローラー戦車 / 大型赤多脚メカ
+      // 大盾を構えた大鬼武者（エリート）
       const isHeavyMech = rng.next() < 0.45;
       this.spawnEnemy({
         kind: isHeavyMech ? 'mech' : 'tank',
@@ -405,8 +409,8 @@ export class EncounterSystem {
       }
     }
 
-    // 約24%の確率で赤い爆発ドラム缶を1〜2個ウェーブ内に混在させる
-    if (rng.next() < 0.24) {
+    // 赤い火薬樽（破壊で爆発）
+    if (rng.next() < 0.25) {
       const barrelCount = tier >= 2 && rng.next() < 0.4 ? 2 : 1;
       for (let b = 0; b < barrelCount; b++) {
         this.spawnEnemy({
@@ -414,13 +418,28 @@ export class EncounterSystem {
           x: Math.max(-4.1, Math.min(4.1, laneCenter + (b === 0 ? 0.55 : -1.45))),
           z: -54.5 - b * 2.1,
           vz: 7.8,
-          maxHp: Math.round((tier === 1 ? 24 : 34) * hpScale),
+          maxHp: Math.round((tier === 1 ? 22 : 32) * hpScale),
           scoreValue: 180,
-          supportValue: 5,
+          supportValue: 5.5,
           contactDamage: 10,
           scale: 1.05,
         });
       }
+    }
+
+    // 青い紋の付いた金色の兵糧箱（破壊で体力/大鎧補給）
+    if (rng.next() < 0.22) {
+      this.spawnEnemy({
+        kind: 'supply_box',
+        x: rng.next() < 0.5 ? -3.1 : 3.1,
+        z: -53.5,
+        vz: 7.8,
+        maxHp: Math.round((tier === 1 ? 20 : 30) * hpScale),
+        scoreValue: 220,
+        supportValue: 6.0,
+        contactDamage: 0,
+        scale: 1.05,
+      });
     }
   }
 
@@ -551,7 +570,8 @@ export class EncounterSystem {
     playerX: number,
     tier: number,
     scrollSpeed: number,
-    enemySpeedMul: number = 1.0
+    enemySpeedMul: number = 1.0,
+    distance: number = 0
   ): EncounterUpdateOutcome {
     const outcome: EncounterUpdateOutcome = {
       leakedEnemies: [],
@@ -631,13 +651,13 @@ export class EncounterSystem {
       }
       enemy.z += enemy.vz * speedScale * dt;
 
-      // 道中の敵による赤円・赤エリア射撃（通常ロボは初ボス撃破後の tier >= 4 から解禁）
+      // 200m以降の妖弓兵（drone/robot）や大鬼武者による赤エリア火矢射撃
       const canShoot =
         enemy.kind === 'drone' ||
         enemy.kind === 'tank' ||
         enemy.kind === 'mech' ||
         enemy.kind === 'miniboss' ||
-        (enemy.kind === 'robot' && tier >= 4);
+        (enemy.kind === 'robot' && (distance >= 200 || tier >= 2));
       if (
         canShoot &&
         enemy.z >= -42 &&
@@ -669,8 +689,12 @@ export class EncounterSystem {
         }
       }
 
-      // 自機中心点接触判定
-      if (Math.abs(enemy.z) <= 0.85 && Math.abs(enemy.x - playerX) <= 0.72 * enemy.scale) {
+      // 自機中心点接触判定（兵糧箱は接触ダメージなし）
+      if (
+        enemy.kind !== 'supply_box' &&
+        Math.abs(enemy.z) <= 0.85 &&
+        Math.abs(enemy.x - playerX) <= 0.72 * enemy.scale
+      ) {
         outcome.contactHits.push({
           damage: enemy.contactDamage,
           armorPiercing: tier >= 2 && enemy.isElite,
@@ -678,9 +702,9 @@ export class EncounterSystem {
         continue;
       }
 
-      // ライン抜け判定（水色防衛ライン z=+2.4 通過で漏れ加算）
+      // ライン抜け判定（z=+2.6 通過で左右陣漏れ加算、丸太・火薬樽・兵糧箱は除外）
       if (enemy.z >= 2.6) {
-        if (enemy.kind !== 'barricade' && enemy.kind !== 'barrel') {
+        if (enemy.kind !== 'barricade' && enemy.kind !== 'barrel' && enemy.kind !== 'supply_box') {
           outcome.leakedEnemies.push({
             side: enemy.x < 0 ? 'left' : 'right',
             isElite: enemy.isElite,

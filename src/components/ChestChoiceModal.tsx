@@ -19,10 +19,10 @@ export function ChestChoiceModal() {
           <div>
             <div className="flex items-center gap-2 text-xs font-black text-amber-300">
               <Sparkles className="h-4 w-4" />
-              <span>ボス撃破報酬 · 自動セーブ完了</span>
+              <span>大妖怪討伐褒美 · 自動記録完了</span>
             </div>
             <h2 className="mt-0.5 text-xl font-black text-white">
-              強化カードを1枚選択してください
+              秘伝奥義を一つ選べ
             </h2>
           </div>
 
@@ -71,8 +71,8 @@ export function ChestChoiceModal() {
                 </p>
               </div>
 
-              <div className="mt-4 rounded-lg bg-sky-500/15 py-1.5 text-center text-xs font-black text-sky-300 group-hover:bg-amber-400 group-hover:text-slate-950">
-                このカードを選択
+              <div className="mt-4 rounded-lg bg-amber-500/15 py-1.5 text-center text-xs font-black text-amber-300 group-hover:bg-amber-400 group-hover:text-slate-950">
+                この奥義を得る
               </div>
             </button>
           ))}

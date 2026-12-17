@@ -406,6 +406,7 @@ export type EnemyVisualKind =
   | 'mech'
   | 'barricade'
   | 'barrel'
+  | 'supply_box'
   | 'miniboss'
   | 'shadow';
 
@@ -669,6 +670,11 @@ export interface HudState {
     text: string;
     tone: 'warning' | 'safe' | 'overdrive' | 'gold' | 'info';
     subText?: string;
+  } | null;
+  gateGrowthLog: {
+    id: number;
+    text: string;
+    positive: boolean;
   } | null;
   gatePreview: {
     label: string;

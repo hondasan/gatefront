@@ -17,8 +17,8 @@ export function GameOverModal() {
               <span>自己ベスト更新!</span>
             </div>
           )}
-          <h2 className="text-2xl font-black text-white">作戦終了</h2>
-          <p className="mt-0.5 text-xs text-sky-200">戦果とポイントが精算されました</p>
+          <h2 className="text-2xl font-black text-white">出陣終結</h2>
+          <p className="mt-0.5 text-xs text-amber-200">戦果と軍功が精算されました</p>
         </div>
 
         <div className="mt-5 grid grid-cols-2 gap-2.5 text-xs">
@@ -39,7 +39,7 @@ export function GameOverModal() {
             <div className="font-bold text-sky-200">{summary.distance} m</div>
           </div>
           <div className="rounded-lg border border-sky-400/20 bg-slate-900/75 p-2.5">
-            <div className="text-slate-400">ボス撃破 / 生存</div>
+            <div className="text-slate-400">大妖怪討伐 / 生存</div>
             <div className="font-bold text-sky-200">
               ×{summary.bossKills} / {summary.durationSec}秒
             </div>
@@ -53,7 +53,7 @@ export function GameOverModal() {
             className="flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-500 py-3 text-sm font-black text-slate-950 hover:brightness-105"
           >
             <RotateCcw className="h-4 w-4" />
-            <span>もう一度出撃</span>
+            <span>再び出陣</span>
           </button>
           <div className="grid grid-cols-2 gap-2.5">
             <button
@@ -65,7 +65,7 @@ export function GameOverModal() {
               className="flex items-center justify-center gap-1.5 rounded-lg border border-sky-400/40 bg-slate-900 py-2.5 text-xs font-bold text-sky-100 hover:bg-slate-800"
             >
               <Wrench className="h-4 w-4 text-amber-300" />
-              <span>基地強化</span>
+              <span>本陣強化</span>
             </button>
             <button
               type="button"

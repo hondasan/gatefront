@@ -83,29 +83,28 @@ describe('GateSystem & CombatSystem', () => {
     expect(outcomes[0].growthPointEarned).toBe(1);
   });
 
-  it('兵士は24名上限なく増員でき、10体ごと精鋭合体・100体ごとミニメック合体で最大32体へ視覚圧縮される', () => {
+  it('足軽隊は最大24人まで増員でき、12人ごとに赤い甲冑の精鋭侍へ自動昇格する', () => {
     const combat = new CombatSystem();
-    expect(combat.getSoldierRank().label).toBe('ソロ作戦');
+    expect(combat.getSoldierRank().label).toBe('単騎出陣');
 
     combat.addSoldiers(12);
     expect(combat.soldiersCount).toBe(12);
     expect(combat.getSoldierRank().rank).toBe(1);
-    expect(combat.getSoldierRank().label).toBe('ゴールド精鋭隊');
+    expect(combat.getSoldierRank().label).toBe('赤備え精鋭侍');
 
-    combat.addSoldiers(140);
-    expect(combat.soldiersCount).toBe(152);
-    expect(combat.getSoldierRank().rank).toBe(3);
-    expect(combat.getSoldierRank().label).toBe('ミニメック軍団');
+    const squad12 = combat.getVisualSquad(0, 'soldier_assault');
+    expect(squad12.filter((s) => s.tier === 'elite')).toHaveLength(6);
+    expect(squad12.filter((s) => s.tier === 'normal')).toHaveLength(6);
 
-    const squad = combat.getVisualSquad(0, 'soldier_assault');
-    expect(squad.filter((s) => s.tier === 'mech')).toHaveLength(1);
-    expect(squad.filter((s) => s.tier === 'elite')).toHaveLength(5);
-    expect(squad.filter((s) => s.tier === 'normal')).toHaveLength(2);
-    expect(squad.length).toBeLessThanOrEqual(32);
+    combat.addSoldiers(20);
+    expect(combat.soldiersCount).toBe(24);
+    expect(combat.getSoldierRank().rank).toBe(2);
+    expect(combat.getSoldierRank().label).toBe('天下無双侍隊');
 
-    // 1000体でも視覚数は32体以内
-    combat.addSoldiers(900);
-    expect(combat.getVisualSquad(0, 'soldier_assault').length).toBeLessThanOrEqual(32);
+    const squad24 = combat.getVisualSquad(0, 'soldier_assault');
+    expect(squad24.filter((s) => s.tier === 'elite')).toHaveLength(12);
+    expect(squad24.filter((s) => s.tier === 'normal')).toHaveLength(12);
+    expect(squad24.length).toBeLessThanOrEqual(24);
   });
 
   it('独行（兵士0名）かつ主武器Lv5以上で6回ごと・Lv8以上で4回ごとに装甲が回復し、単発被ダメ上限が80%に抑えられる', () => {
@@ -210,8 +209,8 @@ describe('GateSystem & CombatSystem', () => {
     let sawGuards = false;
     const seenEffects = new Set<string>();
 
-    for (let step = 0; step < 30; step++) {
-      gates.updateSpawn(26, 3, rng);
+    for (let step = 0; step < 120; step++) {
+      gates.updateSpawn(26, 3, rng, undefined, 1.0, 260);
       const guards = gates.consumePendingGuards();
       if (guards.length > 0) sawGuards = true;
       if (gates.gates.length >= 2) {
@@ -396,6 +395,8 @@ describe('GateSystem & CombatSystem', () => {
     expect((squadRows[5]?.z ?? 0) - (squadRows[0]?.z ?? 0)).toBeCloseTo(0.48, 2);
 
     combat.reset(12);
+    encounters.reset();
+    gates.reset();
     const squad = combat.getVisualSquad(0, 'soldier_assault');
     expect(squad.every((s) => Math.abs(s.x) <= 1.15 + 1e-6)).toBe(true);
     upgrades.grantEquipment('bullet_molten');
@@ -412,7 +413,12 @@ describe('GateSystem & CombatSystem', () => {
     for (let i = 0; i < 6; i++) {
       combat.update(1 / 30, 0, moltenStats, upgrades, gates, encounters, boss, 1, rng);
     }
-    expect(combat.bullets.some((b) => b.hasMolten && b.color === '#fb923c')).toBe(true);
+    expect(
+      combat.bullets.some((b) => b.hasMolten && (b.color === '#38bdf8' || b.color === '#22d3ee'))
+    ).toBe(true);
+    expect(
+      combat.bullets.some((b) => b.color === '#facc15' || b.color === '#fef08a')
+    ).toBe(true);
   });
 
   it('新主武器6種の固有特性（ブーメラン・螺旋・広幅ショックウェーブ・火炎燃焼・強追尾ミサイル・スナイパー）が機能する', () => {
@@ -546,7 +552,7 @@ describe('GateSystem & CombatSystem', () => {
     const rng = new SeededRandom(55);
     const gates = new GateSystem();
     gates.reset(0);
-    gates.updateSpawn(32, 1, rng); // 18 + 32 = 50 >= 48 で1回目出現
+    gates.updateSpawn(40, 1, rng); // 18 + 40 = 58 >= 56 で1回目出現
     expect(gates.gates.length).toBe(2);
 
     // ボス撃破後の連続2択装備ゲート展開
@@ -607,12 +613,12 @@ describe('GateSystem & CombatSystem', () => {
     expect(robo.z).toBeLessThan(initZ);
     expect(robo.hitBounce).toBeGreaterThan(0);
 
-    const encOutTier3 = encounters.update(0.1, 0, 3, 10.8);
-    expect(encOutTier3.enemyAttacks).toHaveLength(0);
+    const encOutTier1 = encounters.update(0.1, 0, 1, 7.8, 1.0, 50);
+    expect(encOutTier1.enemyAttacks).toHaveLength(0);
 
     robo.attackCooldown = 0.01;
-    const encOutTier4 = encounters.update(0.1, 0, 4, 10.8);
-    expect(encOutTier4.enemyAttacks).toHaveLength(1);
+    const encOutTier2 = encounters.update(0.1, 0, 2, 7.8, 1.0, 220);
+    expect(encOutTier2.enemyAttacks).toHaveLength(1);
 
     encounters.reset();
     encounters.spawnEnemy({

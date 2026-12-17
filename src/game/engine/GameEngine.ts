@@ -109,6 +109,9 @@ export class GameEngine {
   private shootRecoilTimer = 0;
   private statToasts: Array<{ id: number; text: string; tone: 'mint' | 'gold' | 'warn'; ttl: number }> = [];
   private nextToastId = 1;
+  private gateGrowthLog: { id: number; text: string; positive: boolean } | null = null;
+  private gateGrowthLogTimer = 0;
+  private nextGrowthLogId = 1;
   private pendingBursts: ParticleBurstEvent[] = [];
   private pendingShockwaves: ShockwaveEvent[] = [];
   private pendingHitCrosses: HitCrossEvent[] = [];
@@ -270,6 +273,8 @@ export class GameEngine {
     this.scoreOrbs = [];
     this.orbPickupStreak = 0;
     this.orbStreakTimer = 0;
+    this.gateGrowthLog = null;
+    this.gateGrowthLogTimer = 0;
     this.audio.setFeverMode(false);
     this.runSummary = null;
     this.lastCaptainEvoTier = 0;
@@ -278,14 +283,61 @@ export class GameEngine {
     this.upgradeSystem = new UpgradeSystem();
     this.input.reset();
 
-    // 初期の視覚的ワクワク感のために前方へ最初のゲートペアを配置
-    this.gateSystem.spawnPair(
-      1,
-      this.rng,
-      -50,
-      this.upgradeSystem.state.primaryWeaponIds,
-      this.activeMutator.mysteryRateMul ?? 1.0
+    // 開始1m地点の視界に赤鬼2〜3体・中央回転丸太・金色兵糧箱・最初の2択鳥居（足軽+3 vs 弾数+1）を助走ゼロで即配置
+    this.gateSystem.gates.push(
+      this.gateSystem.createCustomGate({
+        x: -2.35,
+        z: -36,
+        visualType: 'blue',
+        effectKind: 'soldiers',
+        value: 3,
+      }),
+      this.gateSystem.createCustomGate({
+        x: 2.35,
+        z: -36,
+        visualType: 'green',
+        effectKind: 'bullets',
+        value: 1,
+      })
     );
+    for (const [rx, rz] of [
+      [-2.4, -23],
+      [2.2, -24.5],
+      [-0.8, -26.5],
+    ] as const) {
+      this.encounterSystem.spawnEnemy({
+        kind: 'robot',
+        x: rx,
+        z: rz,
+        vz: 7.4,
+        maxHp: 21,
+        scoreValue: 115,
+        supportValue: 3.4,
+        contactDamage: 14,
+      });
+    }
+    this.encounterSystem.spawnEnemy({
+      kind: 'barricade',
+      x: 0,
+      z: -30,
+      vz: 7.6,
+      maxHp: 46,
+      scoreValue: 185,
+      supportValue: 3.5,
+      contactDamage: 15,
+      scale: 1.15,
+    });
+    this.encounterSystem.spawnEnemy({
+      kind: 'supply_box',
+      x: -3.1,
+      z: -28,
+      vz: 7.6,
+      maxHp: 20,
+      scoreValue: 220,
+      supportValue: 6.0,
+      contactDamage: 0,
+      scale: 1.05,
+    });
 
     if (
       import.meta.env.DEV &&
@@ -307,8 +359,9 @@ export class GameEngine {
         } else if (evoParam === 1) {
           this.upgradeSystem.grantGrowthPoints(3);
         }
-        this.combatSystem.addSoldiers(10);
+        this.combatSystem.addSoldiers(14);
         this.bonusDamagePct += 140;
+        this.supportCharge = 100;
         this.upgradeSystem.grantRogueSkill('chain_lightning');
         this.upgradeSystem.grantRogueSkill('chain_lightning');
         this.upgradeSystem.grantRogueSkill('homing_missiles');
@@ -337,7 +390,7 @@ export class GameEngine {
     gameStore.setModal(null);
     this.audio.setBgmScene('battle');
     this.showAlert(
-      `変異: ${this.activeMutator.name}`,
+      `陣形: ${this.activeMutator.name}`,
       'info',
       this.activeMutator.shortEffect,
       2
@@ -491,6 +544,8 @@ export class GameEngine {
     this.lastCaptainEvoTier = 0;
     this.activeMutator = null;
     this.lastStageIndex = 0;
+    this.gateGrowthLog = null;
+    this.gateGrowthLogTimer = 0;
     this.audio.setPaused(false);
     this.audio.setBgmScene('title');
     this.audio.playClick();
@@ -520,7 +575,7 @@ export class GameEngine {
       this.score += Math.round(k.score * this.bonusScoreMul);
       this.defenseSystem.recordEnemyKill(k.side, k.isElite);
     }
-    this.showAlert('火力支援 爆撃!', 'gold');
+    this.showAlert('千本火矢の雨!!', 'gold', undefined, 2);
     this.emitHud();
   }
 
@@ -685,6 +740,12 @@ export class GameEngine {
         .map((t) => ({ ...t, ttl: t.ttl - dt }))
         .filter((t) => t.ttl > 0);
     }
+    if (this.gateGrowthLogTimer > 0) {
+      this.gateGrowthLogTimer = Math.max(0, this.gateGrowthLogTimer - dt);
+      if (this.gateGrowthLogTimer <= 0) {
+        this.gateGrowthLog = null;
+      }
+    }
 
     if (this.screenMode === 'title') {
       this.scrollDistance += 4.5 * dt;
@@ -743,9 +804,15 @@ export class GameEngine {
       }
     }
 
-    // 支援CD・自動空襲
+    // 千本火矢の雨チャージ（250m付近で100%に到達するよう進行＋撃破で充填）
     if (this.supportCooldownRemaining > 0) {
       this.supportCooldownRemaining = Math.max(0, this.supportCooldownRemaining - dt);
+    }
+    if (this.supportCharge < 100) {
+      this.supportCharge = Math.min(
+        100,
+        this.supportCharge + 0.88 * stats.supportChargeMul * mutSupportMul * dt
+      );
     }
     if (this.airstrikeLevel > 0) {
       this.airstrikeTimer += dt;
@@ -766,14 +833,15 @@ export class GameEngine {
       }
     }
 
-    // ゲート生成・通過
+    // 鳥居生成・通過
     if (!bossActive) {
       this.gateSystem.updateSpawn(
         distDelta,
         this.tier,
         this.rng,
         this.upgradeSystem.state.primaryWeaponIds,
-        this.activeMutator?.mysteryRateMul ?? 1.0
+        this.activeMutator?.mysteryRateMul ?? 1.0,
+        this.distance
       );
       for (const g of this.gateSystem.consumePendingGuards()) {
         this.encounterSystem.spawnEnemy({
@@ -802,8 +870,8 @@ export class GameEngine {
     if (!bossActive && this.distance >= this.nextBossDistance) {
       const boss = this.bossSystem.spawnBoss(this.bossKills, this.tier);
       this.audio.setBgmScene('boss');
-      this.audio.playAlert();
-      this.showAlert(`BOSS: ${boss.def.name}`, 'warning', undefined, 2);
+      this.audio.playBossAlert();
+      this.showAlert(`大妖出現: ${boss.def.name}`, 'warning', undefined, 2);
     }
 
     // 敵・途中遭遇スポーン＆更新
@@ -818,7 +886,8 @@ export class GameEngine {
       this.playerX,
       this.tier,
       scrollSpeed,
-      this.activeMutator?.enemySpeedMul ?? 1.0
+      this.activeMutator?.enemySpeedMul ?? 1.0,
+      this.distance
     );
 
     for (const leak of encOutcome.leakedEnemies) {
@@ -830,7 +899,7 @@ export class GameEngine {
       if (crisisNow) {
         this.audio.playAlert();
         this.showAlert(
-          leak.side === 'left' ? '← 左レーン危機!' : '右レーン危機! →',
+          leak.side === 'left' ? '← 左陣危機!' : '右陣危機! →',
           'warning',
           undefined,
           3
@@ -931,7 +1000,7 @@ export class GameEngine {
       this.loop.triggerHitStop(0.06, 0.08);
       this.triggerScreenFlash('gold', 0.35);
       this.audio.setBgmScene('battle');
-      this.showAlert('ボス撃破! 宝箱回収', 'gold', undefined, 2);
+      this.showAlert('大妖討伐! 黄金宝箱出現', 'gold', undefined, 2);
     }
 
     // 戦闘・射撃更新
@@ -1001,7 +1070,7 @@ export class GameEngine {
       this.triggerScreenFlash('cyan', 0.26);
       this.addFeverGauge(5 * combatOutcome.gatesInverted);
       this.score += Math.round(350 * combatOutcome.gatesInverted * this.bonusScoreMul * feverScoreMul);
-      this.showAlert('赤門反転!', 'safe', undefined, 1);
+      this.showAlert('赤鳥居 浄化!!', 'safe', undefined, 1);
       this.emitHud();
     }
     if (combatOutcome.barrelExplosions > 0) {
@@ -1056,6 +1125,20 @@ export class GameEngine {
         this.score += 320;
         this.showAlert('防衛危機解除!', 'safe', undefined, 2);
       }
+    }
+
+    for (const sb of combatOutcome.killedSupplyBoxes) {
+      this.hp = Math.min(this.maxHp, this.hp + 18);
+      this.armor = Math.min(this.maxArmor, this.armor + 1);
+      this.audio.playGatePass(true);
+      this.pushFloatingText({
+        x: sb.x,
+        y: 2.1,
+        z: sb.z,
+        text: '兵糧確保! 体力+18 鎧+1',
+        color: '#38bdf8',
+        scale: 1.25,
+      });
     }
 
     for (const gd of combatOutcome.killedGoldenDrones) {
@@ -1144,17 +1227,17 @@ export class GameEngine {
       }
     }
 
-    // 左右レーン防衛ライン更新
+    // 左右陣防衛ライン更新
     const laneRes = this.defenseSystem.update(dt, this.playerX);
     for (const side of laneRes.relievedSides) {
       this.score += 320;
       this.audio.playGatePass(true);
-      this.showAlert(`${side === 'left' ? '左' : '右'}レーン危機解除!`, 'safe');
+      this.showAlert(`${side === 'left' ? '左' : '右'}陣危機解除!`, 'safe');
     }
     for (const side of laneRes.misstepTriggeredSides) {
       this.audio.playAlert();
       const safeDir = side === 'left' ? '右へ →' : '← 左へ';
-      this.showAlert(`${side === 'left' ? '左' : '右'}防衛突破! ${safeDir}`, 'warning', undefined, 3);
+      this.showAlert(`${side === 'left' ? '左' : '右'}陣崩壊! ${safeDir}`, 'warning', undefined, 3);
       this.dodgeSystem.spawnRectHazard({
         x: side === 'left' ? -2.1 : 2.1,
         z: 0,
@@ -1208,7 +1291,7 @@ export class GameEngine {
         x: this.playerX,
         y: 2.1,
         z: 0,
-        text: 'DODGE!',
+        text: '回避!',
         color: '#34d399',
         scale: 0.95,
       });
@@ -1222,16 +1305,16 @@ export class GameEngine {
         x: this.playerX,
         y: 2.35,
         z: 0,
-        text: 'JUST DODGE!',
+        text: '見切り!!',
         color: '#22d3ee',
         scale: 1.35,
       });
-      this.showAlert('JUST DODGE!', 'overdrive', undefined, 2);
+      this.showAlert('見切り!!', 'overdrive', undefined, 2);
     }
     if (dodgeOutcome.overdriveTriggered) {
       this.audio.playOverdrive();
       this.triggerScreenFlash('cyan', 0.3);
-      this.showAlert('OVERDRIVE!', 'overdrive', undefined, 2);
+      this.showAlert('無双発動!!', 'overdrive', undefined, 2);
     }
     if (dodgeOutcome.wasHit) {
       this.armor = Math.max(0, this.armor - dodgeOutcome.armorBroken);
@@ -1261,10 +1344,10 @@ export class GameEngine {
       const evoColor = evoTier === 3 ? '#facc15' : '#38bdf8';
       const evoLabel =
         evoTier === 1
-          ? 'MK-II'
+          ? '大将 (MK-II)'
           : evoTier === 2
-            ? 'MK-III'
-            : 'MK-IV';
+            ? '鬼将軍 (MK-III)'
+            : '天下人 (MK-IV)';
       // 天から降り注ぐ変身光の柱＋2重衝撃波
       this.pendingImpactPillars.push({
         x: this.playerX,
@@ -1277,7 +1360,7 @@ export class GameEngine {
         x: this.playerX,
         y: 2.9,
         z: 0,
-        text: `EVOLUTION >> ${evoLabel}`,
+        text: `覚醒 >> ${evoLabel}`,
         color: '#facc15',
         scale: 1.5,
       });
@@ -1293,7 +1376,7 @@ export class GameEngine {
         count: 28,
         speed: 10.5,
       });
-      this.showAlert(`EVOLUTION >> ${evoLabel}`, 'gold', undefined, 3);
+      this.showAlert(`覚醒 >> ${evoLabel}`, 'gold', undefined, 3);
     }
 
     // HUD を約20Hzで同期
@@ -1309,6 +1392,10 @@ export class GameEngine {
       this.resolveMysteryGateOutcome();
       return;
     }
+    const beforeSoldiers = this.combatSystem.soldiersCount;
+    const beforeStats = this.getCurrentStats();
+    const beforeMaxHp = this.maxHp;
+
     if (g.isJackpot) {
       this.audio.playJackpot();
       this.triggerScreenFlash('gold', 0.38);
@@ -1400,10 +1487,39 @@ export class GameEngine {
         x: this.playerX,
         y: 2.6,
         z: -0.3,
-        text: `SKILL: ${skRes.name} Lv.${skRes.newLevel}!`,
+        text: `奥義: ${skRes.name} Lv.${skRes.newLevel}!`,
         color: ROGUE_SKILL_MAP[g.grantRogueSkillId].accentColor,
         scale: 1.38,
       });
+    }
+
+    // Before -> After 成長ログを画面下部中央へ1.6秒大きく表示
+    const afterSoldiers = this.combatSystem.soldiersCount;
+    const afterStats = this.getCurrentStats();
+    const afterMaxHp = this.maxHp;
+    let growthText: string | null = null;
+    if (afterSoldiers !== beforeSoldiers) {
+      growthText = `足軽 ${beforeSoldiers} → ${afterSoldiers}人`;
+    } else if (afterStats.bulletsPerShot !== beforeStats.bulletsPerShot) {
+      growthText = `弾数 ${beforeStats.bulletsPerShot} → ${afterStats.bulletsPerShot}発`;
+    } else if (afterStats.fireRatePct !== beforeStats.fireRatePct) {
+      growthText = `連射速度 ${beforeStats.fireRatePct}% → ${afterStats.fireRatePct}%`;
+    } else if (afterStats.damagePct !== beforeStats.damagePct) {
+      growthText = `攻撃力 ${beforeStats.damagePct}% → ${afterStats.damagePct}%`;
+    } else if (afterMaxHp !== beforeMaxHp) {
+      growthText = `最大体力 ${beforeMaxHp} → ${afterMaxHp}`;
+    } else if (afterStats.rangeValue !== beforeStats.rangeValue) {
+      growthText = `射程 ${beforeStats.rangeValue} → ${afterStats.rangeValue}`;
+    } else if (g.label) {
+      growthText = g.label;
+    }
+    if (growthText) {
+      this.gateGrowthLog = {
+        id: this.nextGrowthLogId++,
+        text: growthText,
+        positive: g.positive,
+      };
+      this.gateGrowthLogTimer = 1.6;
     }
   }
 
@@ -1751,9 +1867,9 @@ export class GameEngine {
 
     let laneWarningText: string | null = null;
     if (this.defenseSystem.left.pressure >= 8 && this.defenseSystem.left.pressure >= this.defenseSystem.right.pressure) {
-      laneWarningText = '← 左レーン警戒';
+      laneWarningText = '← 左陣警戒';
     } else if (this.defenseSystem.right.pressure >= 8) {
-      laneWarningText = '右レーン警戒 →';
+      laneWarningText = '右陣警戒 →';
     }
 
     gameStore.setHud({
@@ -1842,6 +1958,7 @@ export class GameEngine {
           }
         : null,
       centerAlert: computedAlert,
+      gateGrowthLog: this.gateGrowthLog,
       gatePreview,
       statToasts: this.statToasts.map((t) => ({ id: t.id, text: t.text, tone: t.tone })),
       laneWarningText,

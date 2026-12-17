@@ -5,34 +5,34 @@ export function CaptainAvatarIcon({ className = 'h-8 w-8' }: { className?: strin
   return (
     <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
       <defs>
-        <linearGradient id="capHelm" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#60a5fa" />
-          <stop offset="100%" stopColor="#1d4ed8" />
+        <linearGradient id="samuraiGold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fef08a" />
+          <stop offset="100%" stopColor="#d97706" />
         </linearGradient>
-        <linearGradient id="capVisor" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#7dd3fc" />
-          <stop offset="100%" stopColor="#0ea5e9" />
+        <linearGradient id="samuraiRed" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ef4444" />
+          <stop offset="100%" stopColor="#991b1b" />
         </linearGradient>
       </defs>
-      {/* 赤マフラー */}
-      <path d="M9 28 L3 34 L12 37 L19 31 Z" fill="#ef4444" stroke="#7f1d1d" strokeWidth="1.2" />
-      <path d="M12 29 L6 40 L15 39 L20 33 Z" fill="#dc2626" />
-      {/* 肩アーマー（青×金） */}
-      <rect x="8" y="29" width="32" height="14" rx="4" fill="#1e3a8a" stroke="#38bdf8" strokeWidth="1.2" />
-      <path d="M8 29 L16 29 L14 36 L8 36 Z" fill="#facc15" />
-      <path d="M40 29 L32 29 L34 36 L40 36 Z" fill="#facc15" />
-      <rect x="19" y="31" width="10" height="8" rx="1.5" fill="#2563eb" stroke="#facc15" strokeWidth="1.2" />
-      {/* SDヘルメット本体 */}
-      <rect x="12" y="8" width="24" height="22" rx="9" fill="url(#capHelm)" stroke="#93c5fd" strokeWidth="1.2" />
-      {/* 金色クレスト＆アンテナ */}
-      <rect x="21" y="4" width="6" height="8" rx="2" fill="#facc15" />
-      <rect x="13" y="4" width="2" height="8" rx="1" fill="#fde047" />
-      {/* 水色バイザー */}
-      <path d="M14 16 Q24 14 34 16 L33 23 Q24 25 15 23 Z" fill="url(#capVisor)" stroke="#e0f2fe" strokeWidth="1" />
-      <path d="M17 18 L22 18" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" opacity="0.85" />
-      {/* イヤーポッド */}
-      <rect x="9" y="15" width="4" height="8" rx="1.5" fill="#cbd5e1" stroke="#facc15" strokeWidth="1" />
-      <rect x="35" y="15" width="4" height="8" rx="1.5" fill="#cbd5e1" stroke="#facc15" strokeWidth="1" />
+      {/* 朱の陣羽織 */}
+      <path d="M7 30 L4 42 L18 41 L20 31 Z" fill="url(#samuraiRed)" stroke="#7f1d1d" strokeWidth="1" />
+      <path d="M41 30 L44 42 L30 41 L28 31 Z" fill="url(#samuraiRed)" stroke="#7f1d1d" strokeWidth="1" />
+      {/* 黒鉄大鎧＆金小札肩当て */}
+      <rect x="10" y="29" width="28" height="14" rx="3" fill="#1e293b" stroke="#facc15" strokeWidth="1.2" />
+      <path d="M8 29 L16 29 L14 37 L8 37 Z" fill="url(#samuraiGold)" />
+      <path d="M40 29 L32 29 L34 37 L40 37 Z" fill="url(#samuraiGold)" />
+      <rect x="19" y="31" width="10" height="8" rx="1.5" fill="#dc2626" stroke="#facc15" strokeWidth="1.2" />
+      {/* 兜の吹返し・錣 */}
+      <path d="M9 17 L13 15 L14 25 L8 24 Z" fill="#b91c1c" stroke="#facc15" strokeWidth="1" />
+      <path d="M39 17 L35 15 L34 25 L40 24 Z" fill="#b91c1c" stroke="#facc15" strokeWidth="1" />
+      {/* 黒鉄兜本体 */}
+      <path d="M12 18 Q24 6 36 18 L35 27 Q24 30 13 27 Z" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.2" />
+      {/* 鋭い目の発光 */}
+      <path d="M16 21 L22 22 L16 24 Z" fill="#38bdf8" />
+      <path d="M32 21 L26 22 L32 24 Z" fill="#38bdf8" />
+      {/* 巨大な金鍬形前立 */}
+      <path d="M22 14 L11 3 L16 2 L24 11 L32 2 L37 3 L26 14 Z" fill="url(#samuraiGold)" stroke="#78350f" strokeWidth="0.9" />
+      <circle cx="24" cy="13" r="2.6" fill="#fef08a" stroke="#b45309" strokeWidth="0.9" />
     </svg>
   );
 }

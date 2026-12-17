@@ -15,7 +15,7 @@ export function BaseUpgradeModal() {
             <div className="text-[10px] font-black tracking-widest text-amber-300">
               PERMANENT BASE UPGRADES · 通算 {save.records.totalRuns} 出撃
             </div>
-            <h2 className="text-lg font-black text-white">基地強化</h2>
+            <h2 className="text-lg font-black text-white">本陣強化</h2>
           </div>
           <div className="flex items-center gap-3">
             <span className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1 text-sm font-black text-amber-300">

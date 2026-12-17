@@ -1,4 +1,4 @@
-import { AlertTriangle, Flame, Pause, Plane, Shield, Volume2, VolumeX, Zap } from 'lucide-react';
+import { AlertTriangle, Flame, Pause, Shield, Volume2, VolumeX, Zap } from 'lucide-react';
 import { gameEngine } from '../game/engine/GameEngine';
 import { gameStore, useGameStore } from '../store/useGameStore';
 import { CaptainAvatarIcon, EquipmentIcon } from './EquipmentIcons';
@@ -22,13 +22,13 @@ export function GameHUD() {
     }
     if (hud.leftCrisisRemaining !== null) {
       return {
-        text: `← 左レーン危機 ${hud.leftCrisisRemaining.toFixed(1)}s`,
+        text: `← 左陣危機 ${hud.leftCrisisRemaining.toFixed(1)}s`,
         tone: 'warning',
       };
     }
     if (hud.rightCrisisRemaining !== null) {
       return {
-        text: `右レーン危機 ${hud.rightCrisisRemaining.toFixed(1)}s →`,
+        text: `右陣危機 ${hud.rightCrisisRemaining.toFixed(1)}s →`,
         tone: 'warning',
       };
     }
@@ -73,11 +73,15 @@ export function GameHUD() {
         {/* 左上: SD隊長SVGアイコン＋HP・兵士数・装甲7マス・コンボ */}
         <div className="order-1 flex flex-col gap-1">
           <div className="hud-panel hud-cut-tr flex items-center gap-2 px-2 py-1.5 sm:min-w-[235px] sm:px-2.5 sm:py-2">
-            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-sky-400/60 bg-gradient-to-b from-slate-800 to-slate-950 shadow sm:h-11 sm:w-11">
+            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-amber-400/70 bg-gradient-to-b from-slate-800 to-slate-950 shadow sm:h-11 sm:w-11">
               <CaptainAvatarIcon className="h-8 w-8 sm:h-10 sm:w-10" />
               {hud.captainEvolutionTier > 0 && (
-                <span className="absolute -top-1.5 -left-1.5 rounded border border-amber-200/80 bg-gradient-to-r from-cyan-500 to-amber-400 px-1 text-[8px] font-black leading-tight text-slate-950 shadow">
-                  MK-{hud.captainEvolutionTier + 1}
+                <span className="absolute -top-1.5 -left-1.5 rounded border border-amber-200/90 bg-gradient-to-r from-red-600 to-amber-400 px-1 text-[8px] font-black leading-tight text-white shadow">
+                  {hud.captainEvolutionTier === 1
+                    ? '大将'
+                    : hud.captainEvolutionTier === 2
+                      ? '鬼将軍'
+                      : '天下人'}
                 </span>
               )}
               {hud.soldiersCount > 0 && (
@@ -96,11 +100,11 @@ export function GameHUD() {
                   {hud.hp} / {hud.maxHp}
                 </span>
               </div>
-              <div className="mt-0.5 flex items-center justify-between gap-1 truncate text-[10px] font-bold text-sky-100 sm:mt-1 sm:text-[11px]">
+              <div className="mt-0.5 flex items-center justify-between gap-1 truncate text-[10px] font-bold text-amber-100 sm:mt-1 sm:text-[11px]">
                 <span className="truncate">
                   {hud.soldiersCount === 0
-                    ? 'ソロ作戦'
-                    : `兵士 ${hud.soldiersCount} · ${hud.bulletsPerShot}発`}
+                    ? '単騎出陣'
+                    : `足軽 ${hud.soldiersCount}人 · ${hud.bulletsPerShot}発`}
                 </span>
                 <span className="shrink-0 text-amber-300">
                   {hud.soldierRankName}
@@ -211,7 +215,7 @@ export function GameHUD() {
                   {hud.stageName}
                 </span>
                 <span className="shrink-0 whitespace-nowrap text-amber-300">
-                  ボス ×{hud.bossKills}
+                  大妖怪 ×{hud.bossKills}
                 </span>
               </div>
               <div className="mt-0.5 flex w-full items-center justify-between gap-2 text-[10px] font-bold sm:mt-1 sm:text-[11px]">
@@ -224,10 +228,10 @@ export function GameHUD() {
                         : 'text-slate-300'
                   }`}
                 >
-                  左 {hud.leftPressure}/10
+                  左陣 {hud.leftPressure}/10
                 </span>
-                <span className="shrink-0 whitespace-nowrap border-b-2 border-sky-400 px-1.5 pb-0.5 text-sky-100">
-                  撃破 {hud.waveKills}/{hud.waveTarget}
+                <span className="shrink-0 whitespace-nowrap border-b-2 border-amber-400 px-1.5 pb-0.5 text-amber-100">
+                  討伐 {hud.waveKills}/{hud.waveTarget}
                 </span>
                 <span
                   className={`shrink-0 whitespace-nowrap ${
@@ -238,20 +242,20 @@ export function GameHUD() {
                         : 'text-slate-300'
                   }`}
                 >
-                  右 {hud.rightPressure}/10
+                  右陣 {hud.rightPressure}/10
                 </span>
               </div>
             </div>
           )}
 
-          {/* ネオン FEVER ゲージ */}
+          {/* 無双ゲージ */}
           <div className="hud-panel flex w-56 items-center gap-2 rounded-full px-3 py-0.5 sm:w-64">
             <span
               className={`shrink-0 text-[9px] font-black tracking-wider sm:text-[10px] ${
                 hud.feverActive ? 'animate-pulse text-amber-300' : 'text-cyan-300'
               }`}
             >
-              {hud.feverActive ? 'FEVER!!' : 'FEVER'}
+              {hud.feverActive ? '無双乱舞!!' : '無双'}
             </span>
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-900/90">
               <div
@@ -280,7 +284,7 @@ export function GameHUD() {
               style={{ borderColor: hud.activeMutator.accentColor }}
             >
               <span style={{ color: hud.activeMutator.accentColor }}>
-                変異: {hud.activeMutator.name}
+                陣形: {hud.activeMutator.name}
               </span>
               <span className="text-slate-200">({hud.activeMutator.shortEffect})</span>
             </div>
@@ -347,13 +351,13 @@ export function GameHUD() {
         </div>
       </div>
 
-      {/* 中央エリア: ゲート獲得プレビュー（極小） */}
+      {/* 中央エリア: 鳥居プレビュー */}
       <div className="my-auto flex flex-col items-center">
         {hud.gatePreview && (
           <div
             className={`flex items-center gap-1.5 rounded border px-2.5 py-0.5 text-[11px] font-black shadow ${
               hud.gatePreview.positive
-                ? 'border-sky-300/70 bg-slate-950/80 text-sky-200'
+                ? 'border-amber-300/70 bg-slate-950/80 text-amber-200'
                 : 'border-rose-400/70 bg-rose-950/80 text-rose-200'
             }`}
           >
@@ -369,6 +373,22 @@ export function GameHUD() {
 
       {/* 下段エリア */}
       <div className="flex flex-col gap-1.5">
+        {/* 画面下部中央：鳥居通過 Before → After 成長ログ（1.5秒大きく表示） */}
+        {hud.gateGrowthLog && (
+          <div
+            key={hud.gateGrowthLog.id}
+            className={`mx-auto rounded-lg border-2 px-5 py-1.5 text-center shadow-[0_6px_24px_rgba(0,0,0,0.75)] ${
+              hud.gateGrowthLog.positive
+                ? 'border-amber-400 bg-slate-950/90 text-amber-200'
+                : 'border-rose-500 bg-rose-950/90 text-rose-200'
+            }`}
+          >
+            <span className="whitespace-nowrap text-base font-black tracking-wide sm:text-lg">
+              {hud.gateGrowthLog.text}
+            </span>
+          </div>
+        )}
+
         {/* 単一コールアウトバナー（最大1枠・アイコン＋短縮テキスト） */}
         {activeCallout && (
           <div
@@ -510,22 +530,22 @@ export function GameHUD() {
                 strokeLinecap="round"
               />
             </svg>
-            <Plane
-              className={`h-5 w-5 ${supportReady ? 'text-slate-950' : 'text-white'}`}
+            <Flame
+              className={`h-5 w-5 ${supportReady ? 'text-slate-950' : 'text-amber-300'}`}
             />
             <span className="mt-0.5 text-xs font-black">
               {hud.supportCooldownRemaining > 0
                 ? `${Math.ceil(hud.supportCooldownRemaining)}s`
                 : supportReady
-                  ? 'READY'
+                  ? '発動可能'
                   : `${hud.supportCharge}%`}
             </span>
             <span
               className={`text-[9px] font-black ${
-                supportReady ? 'text-slate-950' : 'text-sky-200'
+                supportReady ? 'text-slate-950' : 'text-amber-200'
               }`}
             >
-              {supportReady ? '[Space] 空爆' : '空爆支援'}
+              {supportReady ? '[Space] 必殺' : '千本火矢'}
             </span>
           </button>
         </div>
@@ -533,7 +553,7 @@ export function GameHUD() {
         {/* PC操作ガイドバー */}
         {save.profile.settings.showKeyGuide && (
           <div className="mx-auto hidden rounded bg-slate-950/60 px-3 py-0.5 text-[11px] font-medium text-slate-300 md:block">
-            [A / D] or [← / →] 移動 · [Space] 空爆支援 · [Esc] 一時停止
+            [A / D] or [← / →] 移動 · [Space] 千本火矢 · [Esc] 小休止
           </div>
         )}
       </div>

@@ -13,16 +13,16 @@
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
-    background-color: #071120;
+    background-color: #090d1a;
     font-family:
       'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Meiryo', system-ui, -apple-system, sans-serif;
   }
 }
 
 .hud-panel {
-  background: linear-gradient(135deg, rgba(11, 24, 44, 0.92), rgba(7, 17, 34, 0.88));
-  border: 1px solid rgba(56, 189, 248, 0.38);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(135deg, rgba(16, 20, 34, 0.92), rgba(10, 12, 24, 0.9));
+  border: 1px solid rgba(250, 204, 21, 0.42);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(6px);
 }
 

@@ -63,6 +63,7 @@ export interface CombatUpdateOutcome {
   killedPositions: Array<{ x: number; z: number; isElite: boolean; isBarrel: boolean }>;
   killedGoldenDrones: Array<{ x: number; z: number }>;
   killedMysteryRewardElites: Array<{ x: number; z: number }>;
+  killedSupplyBoxes: Array<{ x: number; z: number }>;
   lightningArcs: LightningArcEvent[];
   lightningTriggered: boolean;
   missilesLaunched: number;
@@ -98,6 +99,7 @@ interface ActiveOrbitalLaser {
 
 export class CombatSystem {
   readonly maxBullets = 420;
+  readonly maxSoldiers = 24;
 
   bullets: ActiveBullet[] = [];
   activeMissiles: ActiveHomingMissile[] = [];
@@ -126,7 +128,7 @@ export class CombatSystem {
     this.bullets = [];
     this.activeMissiles = [];
     this.activeOrbitalLasers = [];
-    this.soldiersCount = Math.max(0, soldiersCount);
+    this.soldiersCount = Math.max(0, Math.min(this.maxSoldiers, soldiersCount));
     this.fireCooldown = 0;
     this.soldierStaggerTimer = 0;
     this.soldierFireCursor = 0;
@@ -144,16 +146,14 @@ export class CombatSystem {
   }
 
   addSoldiers(delta: number): void {
-    this.soldiersCount = Math.max(0, this.soldiersCount + delta);
+    this.soldiersCount = Math.max(0, Math.min(this.maxSoldiers, this.soldiersCount + delta));
   }
 
   getSoldierRank(): { rank: number; label: string } {
-    if (this.soldiersCount <= 0) return { rank: 0, label: 'ソロ作戦' };
-    if (this.soldiersCount < 10) return { rank: 0, label: 'ルーキー部隊' };
-    if (this.soldiersCount < 50) return { rank: 1, label: 'ゴールド精鋭隊' };
-    if (this.soldiersCount < 100) return { rank: 2, label: 'ヴァンガード軍団' };
-    if (this.soldiersCount < 300) return { rank: 3, label: 'ミニメック軍団' };
-    return { rank: 4, label: 'アルティメット艦隊' };
+    if (this.soldiersCount <= 0) return { rank: 0, label: '単騎出陣' };
+    if (this.soldiersCount < 12) return { rank: 0, label: '陣笠足軽隊' };
+    if (this.soldiersCount < 24) return { rank: 1, label: '赤備え精鋭侍' };
+    return { rank: 2, label: '天下無双侍隊' };
   }
 
   getVisualSquad(
@@ -161,14 +161,12 @@ export class CombatSystem {
     soldierTypeId: string,
     captainEvolutionTier: 0 | 1 | 2 | 3 = 0
   ): Array<{ x: number; z: number; rank: number; typeId: string; tier: 'normal' | 'elite' | 'mech' }> {
-    const total = this.soldiersCount;
+    const total = Math.min(this.maxSoldiers, this.soldiersCount);
     if (total <= 0) return [];
 
-    const mechCount = Math.min(6, Math.floor(total / 100));
-    const remAfterMech = total - mechCount * 100;
-    const eliteCount = Math.min(12, Math.floor(remAfterMech / 10));
-    const remNormal = remAfterMech % 10;
-    const normalCount = Math.min(Math.max(0, 32 - mechCount - eliteCount), remNormal);
+    // 12人ごとに赤い甲冑の「精鋭侍」へ自動昇格
+    const eliteCount = total >= 24 ? 12 : total >= 12 ? 6 : 0;
+    const normalCount = Math.max(0, total - eliteCount);
 
     const clearance = [0, 0.3, 0.6, 0.9][captainEvolutionTier] ?? 0;
     const rank = this.getSoldierRank().rank;
@@ -180,30 +178,12 @@ export class CombatSystem {
       tier: 'normal' | 'elite' | 'mech';
     }> = [];
 
-    // 兵士の密集横隊フォーメーション（進化Tierに応じたクリアランスを確保）
     let rowCursor = 0;
-    if (mechCount > 0) {
-      for (let i = 0; i < mechCount; i++) {
-        const row = Math.floor(i / 4);
-        const col = i % 4;
-        const rowSize = Math.min(4, mechCount - row * 4);
-        const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowSize - 1) / 2) * 0.54));
-        list.push({
-          x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
-          z: 0.72 + clearance + row * 0.48,
-          rank,
-          typeId: soldierTypeId,
-          tier: 'mech',
-        });
-      }
-      rowCursor = Math.ceil(mechCount / 4) * 5;
-    }
-
     if (eliteCount > 0) {
       for (let i = 0; i < eliteCount; i++) {
-        const row = Math.floor(rowCursor / 5) + Math.floor(i / 5);
+        const row = Math.floor(i / 5);
         const col = i % 5;
-        const rowCount = Math.min(5, eliteCount - Math.floor(i / 5) * 5);
+        const rowCount = Math.min(5, eliteCount - row * 5);
         const offsetX = Math.max(-1.15, Math.min(1.15, (col - (rowCount - 1) / 2) * 0.42));
         list.push({
           x: Math.max(-4.4, Math.min(4.4, playerX + offsetX)),
@@ -213,7 +193,7 @@ export class CombatSystem {
           tier: 'elite',
         });
       }
-      rowCursor += Math.ceil(eliteCount / 5) * 5;
+      rowCursor = Math.ceil(eliteCount / 5) * 5;
     }
 
     if (normalCount > 0) {
@@ -294,7 +274,7 @@ export class CombatSystem {
       (leadDef?.combatParams.fireRateMul ?? 1.0) *
       (1 + (leadLv - 1) * 0.04);
 
-    let range = 18 + params.bonusRange + (leadDef?.combatParams.rangeAdd ?? 0);
+    let range = 17 + params.bonusRange + (leadDef?.combatParams.rangeAdd ?? 0);
     let critChance = 0.05 + (leadDef?.combatParams.critBonus ?? 0) + (params.mutatorCritBonus ?? 0);
     let damageReduceRatio = 0;
     let moveSpeedMul = 1.0;
@@ -414,6 +394,7 @@ export class CombatSystem {
       killedPositions: [],
       killedGoldenDrones: [],
       killedMysteryRewardElites: [],
+      killedSupplyBoxes: [],
       lightningArcs: [],
       lightningTriggered: false,
       missilesLaunched: 0,
@@ -482,25 +463,18 @@ export class CombatSystem {
       const compressionMul = count > actualCount ? count / actualCount : 1.0;
 
       const spreadDeg = activeDef?.combatParams.spreadDeg ?? 3.5;
-      const rainbowPalette = ['#facc15', '#38bdf8', '#f472b6', '#4ade80'];
+      const rainbowPalette = ['#facc15', '#38bdf8', '#fde047', '#fef08a'];
       const awakeScaleMul =
         awakeTier === 3 ? 1.35 : awakeTier === 2 ? 1.2 : awakeTier === 1 ? 1.1 : 1.0;
       const awakePierceAdd = awakeTier;
       const awakeAoeAdd = awakeTier >= 3 ? 1.4 : awakeTier >= 2 ? 0.8 : 0;
 
+      // 将軍の弾は常に鮮やかな金色（ゴールドの太刀波・金弾）
       const bulletColor = feverActive
         ? rainbowPalette[this.fusionIndex % rainbowPalette.length]
-        : awakeTier >= 3
-          ? rainbowPalette[this.fusionIndex % rainbowPalette.length]
-          : awakeTier === 2
-            ? '#facc15'
-            : isCrit
-              ? '#fb923c'
-              : awakeTier === 1
-                ? '#22d3ee'
-                : activePrimaryId === 'primary_blue_falcon'
-                  ? '#fde047'
-                  : activeDef?.accentColor ?? '#fde047';
+        : isCrit
+          ? '#fef08a'
+          : '#facc15';
 
       const maxRange = stats.rangeValue + 24;
       const hitWidthMul = activeDef?.combatParams.hitWidthMul ?? 1.0;
@@ -570,45 +544,27 @@ export class CombatSystem {
       outcome.mainWeaponFired = true;
     }
 
-    // 随伴兵士のスタガー連射弾幕（横隊位置から発射・火力0.20係数）
+    // 陣笠足軽隊＆精鋭侍のスタガー連射弾幕（鮮やかな水色の霊矢・火縄レーザー）
     if (this.soldiersCount > 0) {
-      const activeShooters = Math.min(18, this.soldiersCount);
-      const overflowMul = this.soldiersCount > 18 ? this.soldiersCount / 18 : 1.0;
-      const poolBusy = this.bullets.length >= 280;
-      const poolMul = poolBusy ? 1.5 : 1.0;
-      const compMul = overflowMul * poolMul;
+      const activeShooters = Math.min(this.maxSoldiers, this.soldiersCount);
+      const soldierRank = this.getSoldierRank().rank;
+      const soldierRankBonus = 1 + soldierRank * 0.3;
+      const eliteSlots =
+        this.soldiersCount >= 24 ? 12 : this.soldiersCount >= 12 ? 6 : 0;
 
       const volleyCycle = 1 / Math.max(1.2, shotsPerSec);
-      const staggerInterval = Math.max(0.022, (volleyCycle / activeShooters) * poolMul);
-      const soldierRankBonus = 1 + this.getSoldierRank().rank * 0.12;
-      const mechSlots = Math.min(6, Math.floor(this.soldiersCount / 100));
-      const eliteSlots = Math.min(12, Math.floor(this.soldiersCount / 10));
-
-      const baseSoldierColor = bulletTypes.includes('bullet_overload')
-        ? '#fb923c'
-        : bulletTypes.includes('bullet_molten')
-          ? '#fb923c'
-          : bulletTypes.includes('bullet_frost')
-            ? '#67e8f9'
-            : bulletTypes.includes('bullet_chain')
-              ? '#c084fc'
-              : bulletTypes.includes('bullet_phase')
-                ? '#38bdf8'
-                : bulletTypes.includes('bullet_split')
-                  ? '#4ade80'
-                  : '#fde047';
+      const staggerInterval = Math.max(0.02, volleyCycle / activeShooters);
 
       this.soldierStaggerTimer = Math.max(
         -staggerInterval * 3,
         this.soldierStaggerTimer - dt
       );
       let firedThisFrame = 0;
-      while (this.soldierStaggerTimer <= 0 && firedThisFrame < 4) {
+      while (this.soldierStaggerTimer <= 0 && firedThisFrame < 5) {
         this.soldierStaggerTimer += staggerInterval;
         firedThisFrame++;
         const idx = this.soldierFireCursor++ % activeShooters;
-        const isMechShot = idx < mechSlots;
-        const isEliteShot = !isMechShot && idx < eliteSlots;
+        const isEliteShot = idx < eliteSlots;
 
         const row = Math.floor(idx / 5);
         const col = idx % 5;
@@ -619,41 +575,31 @@ export class CombatSystem {
         const shotAngle = baseAimRad * 0.8 + jitter;
 
         const basePierce =
-          (bulletTypes.includes('bullet_phase') ? 1 : 0) +
-          (isMechShot ? 2 : isEliteShot ? 1 : 0) +
-          (compMul >= 3 ? 1 : 0);
-        const shotColor = feverActive
-          ? '#facc15'
-          : isMechShot
-            ? '#38bdf8'
-            : isEliteShot
-              ? '#facc15'
-              : baseSoldierColor;
-        const shotScale =
-          (isMechShot ? 1.25 : isEliteShot ? 1.0 : 0.78) *
-          Math.min(1.3, 1 + Math.max(0, compMul - 1) * 0.06);
+          (bulletTypes.includes('bullet_phase') ? 1 : 0) + (isEliteShot ? 1 : 0);
+        // 足軽隊の弾は鮮やかな水色（シアン霊矢）に統一
+        const shotColor = isEliteShot ? '#22d3ee' : '#38bdf8';
+        const shotScale = isEliteShot ? 1.02 : 0.8;
 
         this.pushBullet({
           x: sx,
-          y: isMechShot ? 0.92 : 0.74,
+          y: 0.74,
           z: sz,
           vx: Math.sin(shotAngle) * 78,
           vz: -Math.cos(shotAngle) * 78,
           damage:
             baseUnitDamage *
-            0.2 *
+            0.22 *
             soldierRankBonus *
-            compMul *
-            (isMechShot ? 1.35 : isEliteShot ? 1.15 : 1.0),
+            (isEliteShot ? 1.2 : 1.0),
           remainingRange: stats.rangeValue + 22,
           maxRange: stats.rangeValue + 22,
           pierceLeft: feverActive ? Math.max(basePierce, 99) : basePierce,
           color: shotColor,
           scale: shotScale,
-          hitWidthMul: isMechShot ? 1.2 : 1.0,
+          hitWidthMul: 1.0,
           dotDps: bulletTypes.includes('bullet_molten') ? 16 : 0,
-          isBeam: isMechShot || isEliteShot,
-          aoeRadius: isMechShot ? 1.2 : 0,
+          isBeam: true,
+          aoeRadius: 0,
           chainCount: bulletTypes.includes('bullet_chain') ? 1 : 0,
           homing: 0,
           hasMolten: bulletTypes.includes('bullet_molten'),
@@ -965,6 +911,9 @@ export class CombatSystem {
         });
         if (enemy.kind === 'golden_drone') {
           outcome.killedGoldenDrones.push({ x: enemy.x, z: enemy.z });
+        }
+        if (enemy.kind === 'supply_box') {
+          outcome.killedSupplyBoxes.push({ x: enemy.x, z: enemy.z });
         }
         if (enemy.mysteryReward) {
           outcome.killedMysteryRewardElites.push({ x: enemy.x, z: enemy.z });
@@ -1601,14 +1550,19 @@ export class CombatSystem {
     encounterSystem.enemies = alive;
 
     if (bossSystem.activeBoss) {
-      bossSystem.applyDamage(bossSystem.activeBoss.x, damage * 1.4, true);
+      const b = bossSystem.activeBoss;
+      const isBroken = b.brokenTimer > 0 || b.parts.every((p) => p.destroyed);
+      const bossBombDamage = isBroken
+        ? Math.max(damage * 1.6, b.maxHp * 0.55)
+        : damage * 1.4;
+      bossSystem.applyDamage(b.x, bossBombDamage, true);
       bursts.push({
-        x: bossSystem.activeBoss.x,
+        x: b.x,
         y: 2.0,
-        z: bossSystem.activeBoss.z,
+        z: b.z,
         color: '#facc15',
-        count: 24,
-        speed: 10,
+        count: 28,
+        speed: 11,
       });
     }
 

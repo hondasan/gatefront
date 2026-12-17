@@ -81,7 +81,7 @@ describe('Captain Evolution, Rogue Skills & Random Events', () => {
     gates.gates.push(mys, sk);
 
     expect(gates.formatGateLabel(mys).main).toBe('?');
-    expect(gates.formatGateLabel(sk).top).toBe('特殊スキル');
+    expect(gates.formatGateLabel(sk).top).toBe('奥義鳥居');
 
     const mysPass = gates.advanceAndCheckPass(20, 0.5, -2.35, {
       isSolo: true,
@@ -100,6 +100,19 @@ describe('Captain Evolution, Rogue Skills & Random Events', () => {
     }
     expect(gd.x).not.toBe(initX);
     expect(gd.z).toBeGreaterThan(-25);
+
+    // 序盤100m未満（tier 1）では赤鳥居が出現しない
+    const earlyGates = new GateSystem();
+    earlyGates.reset(0);
+    for (let i = 0; i < 6; i++) {
+      earlyGates.updateSpawn(80, 1, rng, undefined, 1.0, 40);
+    }
+    expect(earlyGates.gates.some((g) => g.visualType === 'red')).toBe(false);
+
+    // 兵糧箱（supply_box）は接触しても安全に通過・破壊できる
+    const box = enc.spawnEnemy({ kind: 'supply_box', x: 0, z: -8, maxHp: 24, vz: 8 });
+    expect(box.contactDamage).toBe(0);
+    expect(box.kind).toBe('supply_box');
 
     // ステージミューテーター：除外指定で別の変異が選ばれる
     expect(STAGE_MUTATORS.length).toBeGreaterThanOrEqual(6);

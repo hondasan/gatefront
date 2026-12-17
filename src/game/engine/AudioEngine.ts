@@ -132,42 +132,69 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
 
     if (this.currentBgmScene === 'title') {
-      const notes = [261.63, 329.63, 392.0, 493.88, 392.0, 329.63, 293.66, 392.0];
+      // ヨナ抜き音階（D, E, G, A, B）による戦国タイトル曲
+      const notes = [293.66, 329.63, 392.0, 440.0, 493.88, 440.0, 392.0, 329.63];
       const freq = notes[step % notes.length];
       if (step % 2 === 0) {
-        this.playNote(this.bgmGain, freq, 'triangle', 0.15, 0.2, now);
+        this.playNote(this.bgmGain, freq, 'triangle', 0.16, 0.2, now);
       }
       if (step % 4 === 0) {
-        this.playNote(this.bgmGain, freq / 2, 'sine', 0.2, 0.32, now);
+        this.playTaikoBeat(this.bgmGain, now, 0.26);
       }
       return;
     }
 
     if (this.currentBgmScene === 'battle') {
-      const bass = [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83];
-      const lead = [440, 0, 523.25, 587.33, 659.25, 0, 587.33, 523.25];
-      if (step % 2 === 0) {
-        this.playNote(this.bgmGain, bass[(step / 2) % bass.length], 'sawtooth', 0.14, 0.09, now);
+      // 和太鼓の4つ打ちビート（step 0, 4, 8, 12）
+      if (step % 4 === 0) {
+        this.playTaikoBeat(this.bgmGain, now, 0.24);
+      } else if (step % 4 === 2) {
+        this.playNote(this.bgmGain, 146.83, 'triangle', 0.06, 0.09, now);
       }
-      const leadFreq = lead[step % lead.length];
+      // ヨナ抜き音階（ニ調ペンタトニック：D4, E4, G4, A4, B4, D5）三味線・尺八風シンセ
+      const melody = [
+        587.33, 0, 493.88, 440.0, 392.0, 0, 440.0, 493.88,
+        587.33, 659.25, 587.33, 0, 440.0, 392.0, 329.63, 0,
+      ];
+      const leadFreq = melody[step];
       if (leadFreq > 0) {
-        this.playNote(this.bgmGain, leadFreq, 'square', 0.09, 0.07, now);
+        this.playNote(this.bgmGain, leadFreq, 'triangle', 0.085, 0.1, now);
         if (this.feverMode) {
-          this.playNote(this.bgmGain, leadFreq * 2, 'triangle', 0.08, 0.06, now);
+          this.playNote(this.bgmGain, leadFreq * 2, 'sine', 0.08, 0.065, now);
         }
       }
       return;
     }
 
     if (this.currentBgmScene === 'boss') {
-      const bass = [92.5, 92.5, 110, 123.47, 92.5, 138.59, 123.47, 110];
-      const lead = [369.99, 440, 0, 554.37, 493.88, 0, 440, 369.99];
-      this.playNote(this.bgmGain, bass[step % bass.length], 'sawtooth', 0.11, 0.1, now);
-      const l = lead[step % lead.length];
+      // 都節音階（陰旋法：D, Eb, G, A, Bb）＋緊迫の和太鼓連打
+      if (step % 2 === 0) {
+        this.playTaikoBeat(this.bgmGain, now, step % 4 === 0 ? 0.3 : 0.16);
+      }
+      const miyakobushi = [
+        587.33, 466.16, 440.0, 0, 392.0, 311.13, 293.66, 0,
+        440.0, 466.16, 587.33, 622.25, 587.33, 0, 440.0, 392.0,
+      ];
+      const l = miyakobushi[step];
       if (l > 0) {
-        this.playNote(this.bgmGain, l, 'sawtooth', 0.12, 0.08, now);
+        this.playNote(this.bgmGain, l, 'sawtooth', 0.1, 0.09, now);
       }
     }
+  }
+
+  private playTaikoBeat(dest: AudioNode, startTime: number, volume: number): void {
+    if (!this.ctx) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(128, startTime);
+    osc.frequency.exponentialRampToValueAtTime(42, startTime + 0.14);
+    gain.gain.setValueAtTime(volume, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.18);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(startTime);
+    osc.stop(startTime + 0.2);
   }
 
   private playNote(
@@ -270,12 +297,13 @@ export class AudioEngine {
     if (nowMs - this.lastKillSoundAt < 35) return;
     this.lastKillSoundAt = nowMs;
 
-    const penta = [1.0, 1.122, 1.26, 1.498, 1.682, 2.0, 2.245, 2.52];
-    const idx = Math.min(penta.length - 1, Math.floor(Math.max(0, combo - 1) / 3));
-    const mul = penta[idx];
+    // ヨナ抜き音階で駆け上がる小気味よい斬撃ヒット音
+    const yonanuki = [1.0, 1.122, 1.335, 1.498, 1.682, 2.0, 2.245, 2.67];
+    const idx = Math.min(yonanuki.length - 1, Math.floor(Math.max(0, combo - 1) / 3));
+    const mul = yonanuki[idx];
     const now = this.ctx.currentTime;
-    this.playNote(this.seGain, 280 * mul, 'sawtooth', 0.085, 0.13, now);
-    this.playNote(this.seGain, 420 * mul, 'triangle', 0.08, 0.12, now + 0.028);
+    this.playNote(this.seGain, 293.66 * mul, 'sawtooth', 0.075, 0.12, now);
+    this.playNote(this.seGain, 440.0 * mul, 'triangle', 0.07, 0.11, now + 0.025);
   }
 
   playGateStep(stepHint: number = 0): void {
@@ -306,10 +334,11 @@ export class AudioEngine {
   playGateInvert(): void {
     if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    this.playNote(this.seGain, 698.46, 'sine', 0.1, 0.24, now);
-    this.playNote(this.seGain, 880.0, 'triangle', 0.12, 0.24, now + 0.035);
-    this.playNote(this.seGain, 1046.5, 'triangle', 0.16, 0.26, now + 0.07);
-    this.playNote(this.seGain, 1396.91, 'sine', 0.24, 0.25, now + 0.105);
+    // 刀の鍔鳴り「カキン！」（金属的高音倍音＋浄化和音）
+    this.playNote(this.seGain, 2850, 'triangle', 0.07, 0.22, now);
+    this.playNote(this.seGain, 4280, 'sine', 0.09, 0.18, now + 0.012);
+    this.playNote(this.seGain, 587.33, 'triangle', 0.14, 0.2, now + 0.03);
+    this.playNote(this.seGain, 880.0, 'sine', 0.22, 0.2, now + 0.06);
   }
 
   playDodgeSlow(): void {
@@ -334,10 +363,37 @@ export class AudioEngine {
   playSupportStrike(): void {
     if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    for (let i = 0; i < 4; i++) {
-      this.playNote(this.seGain, 130 - i * 18, 'sawtooth', 0.24, 0.3, now + i * 0.09);
-      this.playNote(this.seGain, 65, 'square', 0.22, 0.24, now + i * 0.09 + 0.03);
+    // 千本火矢の雨：和太鼓ドォン＋法螺貝風＋矢雨連続ヒット音
+    this.playTaikoBeat(this.seGain, now, 0.34);
+    this.playHoragai(this.seGain, now + 0.04, 0.42);
+    for (let i = 0; i < 5; i++) {
+      this.playNote(this.seGain, 520 - i * 45, 'sawtooth', 0.12, 0.18, now + 0.12 + i * 0.07);
     }
+  }
+
+  playBossAlert(): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    this.playTaikoBeat(this.seGain, now, 0.38);
+    this.playTaikoBeat(this.seGain, now + 0.22, 0.36);
+    this.playHoragai(this.seGain, now + 0.06, 0.65);
+  }
+
+  private playHoragai(dest: AudioNode, startTime: number, duration: number): void {
+    if (!this.ctx) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(165, startTime);
+    osc.frequency.linearRampToValueAtTime(247, startTime + duration * 0.45);
+    osc.frequency.linearRampToValueAtTime(294, startTime + duration);
+    gain.gain.setValueAtTime(0.001, startTime);
+    gain.gain.linearRampToValueAtTime(0.18, startTime + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.02);
   }
 
   playBossBreak(): void {
@@ -406,16 +462,16 @@ export class AudioEngine {
   playEvolution(tier: number): void {
     if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    this.playTaikoBeat(this.seGain, now, 0.36);
+    this.playHoragai(this.seGain, now + 0.03, 0.45);
     const baseNotes =
       tier >= 3
-        ? [392.0, 523.25, 659.25, 783.99, 1046.5, 1318.51]
+        ? [293.66, 392.0, 440.0, 587.33, 783.99, 1174.66]
         : tier === 2
-          ? [349.23, 440.0, 587.33, 880.0, 1174.66]
-          : [293.66, 392.0, 523.25, 783.99];
-    this.playNote(this.seGain, 110, 'sawtooth', 0.35, 0.24, now);
+          ? [293.66, 392.0, 493.88, 587.33, 880.0]
+          : [293.66, 392.0, 493.88, 587.33];
     baseNotes.forEach((f, idx) => {
-      this.playNote(this.seGain!, f, 'triangle', 0.22, 0.24, now + 0.04 + idx * 0.045);
-      this.playNote(this.seGain!, f * 1.5, 'sine', 0.16, 0.12, now + 0.06 + idx * 0.045);
+      this.playNote(this.seGain!, f, 'triangle', 0.22, 0.22, now + 0.05 + idx * 0.045);
     });
   }
 

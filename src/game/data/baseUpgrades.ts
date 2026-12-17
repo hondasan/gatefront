@@ -16,8 +16,8 @@ export const BASE_UPGRADES: BaseUpgradeDef[] = [
   },
   {
     id: 'captainHp',
-    name: '隊長HP',
-    description: '隊長の基礎最大HPを恒久的に引き上げます。',
+    name: '将軍体力',
+    description: '将軍の基礎最大体力を恒久的に引き上げます。',
     unit: '点',
     maxLevel: 3,
     baseValueLabel: '100 点',
@@ -31,7 +31,7 @@ export const BASE_UPGRADES: BaseUpgradeDef[] = [
   {
     id: 'baseDamage',
     name: '基礎攻撃力',
-    description: '部隊全体の基本攻撃倍率を強化します。',
+    description: '自軍全体の基本攻撃倍率を強化します。',
     unit: '%',
     maxLevel: 3,
     baseValueLabel: '100%',
@@ -57,8 +57,8 @@ export const BASE_UPGRADES: BaseUpgradeDef[] = [
   },
   {
     id: 'supportCharge',
-    name: '支援チャージ',
-    description: '出撃直後の手動空爆支援ゲージ初期充填率を高めます。',
+    name: '千本火矢充填',
+    description: '出撃直後の必殺「千本火矢の雨」初期充填率を高めます。',
     unit: '%',
     maxLevel: 3,
     baseValueLabel: '15%',

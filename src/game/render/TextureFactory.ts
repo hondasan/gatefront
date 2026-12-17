@@ -48,60 +48,35 @@ export class TextureFactory {
         ctx.fillRect(x, y, 2, 4);
       }
 
-      // 横方向 金属伸縮継手ライン（速度知覚の核）
-      for (const jy of [0, 256]) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
-        ctx.fillRect(16, jy, 480, 10);
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
-        ctx.fillRect(16, jy + 3, 480, 3);
+      // 縦方向 石畳目地＋和風敷石グリッド
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.45)';
+      for (let gx = 60; gx < 452; gx += 48) {
+        ctx.fillRect(gx, 0, 2, 512);
+      }
+      for (let gy = 0; gy < 512; gy += 64) {
+        ctx.fillStyle = 'rgba(10, 14, 24, 0.55)';
+        ctx.fillRect(24, gy, 464, 3);
+        ctx.fillStyle = 'rgba(253, 230, 138, 0.14)';
+        ctx.fillRect(24, gy + 3, 464, 1);
       }
 
-      // 路肩の排水グレーチング（左右周期配置）
-      for (let gy = 32; gy < 512; gy += 128) {
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(6, gy, 16, 42);
-        ctx.fillRect(490, gy, 16, 42);
-        ctx.fillStyle = '#64748b';
-        for (let s = 3; s < 40; s += 7) {
-          ctx.fillRect(8, gy + s, 12, 3);
-          ctx.fillRect(492, gy + s, 12, 3);
-        }
-      }
+      // 路肩の朱金和風縁取り
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(0, 0, 26, 512);
+      ctx.fillRect(486, 0, 26, 512);
 
-      // 左右路肩の斜めシェブロン（サンプルイメージ準拠のハッチング帯）
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.42)';
-      for (let sy = -32; sy < 544; sy += 44) {
-        // 左路肩
-        ctx.beginPath();
-        ctx.moveTo(28, sy);
-        ctx.lineTo(54, sy + 14);
-        ctx.lineTo(54, sy + 28);
-        ctx.lineTo(28, sy + 14);
-        ctx.closePath();
-        ctx.fill();
-        // 右路肩
-        ctx.beginPath();
-        ctx.moveTo(484, sy);
-        ctx.lineTo(458, sy + 14);
-        ctx.lineTo(458, sy + 28);
-        ctx.lineTo(484, sy + 14);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // 路肩縦線
       ctx.fillStyle = lineColor;
-      ctx.fillRect(26, 0, 8, 512);
-      ctx.fillRect(54, 0, 4, 512);
-      ctx.fillRect(454, 0, 4, 512);
-      ctx.fillRect(478, 0, 8, 512);
+      ctx.fillRect(26, 0, 7, 512);
+      ctx.fillRect(48, 0, 4, 512);
+      ctx.fillRect(460, 0, 4, 512);
+      ctx.fillRect(479, 0, 7, 512);
 
-      // 中央二重実線
-      ctx.fillRect(246, 0, 6, 512);
-      ctx.fillRect(260, 0, 6, 512);
+      // 中央二重参道線
+      ctx.fillRect(247, 0, 5, 512);
+      ctx.fillRect(260, 0, 5, 512);
 
-      // レーン内破線
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.68)';
+      // 参道破線
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.5)';
       for (let y = 0; y < 512; y += 64) {
         ctx.fillRect(148, y + 8, 5, 32);
         ctx.fillRect(359, y + 8, 5, 32);
@@ -258,7 +233,7 @@ export class TextureFactory {
       ctx.font = '900 42px "Hiragino Kaku Gothic ProN", "Meiryo", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('自', 64, 41);
+      ctx.fillText('将', 64, 41);
     }
 
     const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
@@ -449,14 +424,14 @@ export class TextureFactory {
         ctx.fillText(labelSub, 256, 304);
       }
 
-      // 下段: 赤ゲート・ジャックポットゲートのみ専用プログレスゲージを描画
+      // 下段: 赤鳥居・大吉鳥居のみ浄化／昇格ゲージを描画
       if (visualType === 'red') {
         ctx.font = '900 26px sans-serif';
         ctx.lineWidth = 6;
         ctx.strokeStyle = '#040812';
-        ctx.strokeText('撃って反転!', 256, 266);
+        ctx.strokeText('撃って浄化!', 256, 266);
         ctx.fillStyle = '#fde047';
-        ctx.fillText('撃って反転!', 256, 266);
+        ctx.fillText('撃って浄化!', 256, 266);
 
         // くっきり視認できる黄色い射撃反転プログレスバー
         const barX = 42;

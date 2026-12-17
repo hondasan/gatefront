@@ -19,7 +19,7 @@ describe('BossSystem & UpgradeSystem', () => {
 
     // 左コア破壊
     const partRes = bossSys.applyDamage(boss.x - 2.55, boss.parts[0].maxHp + 50, false);
-    expect(partRes.partBroken).toBe('左クローコア');
+    expect(partRes.partBroken).toBe('左結界盾コア');
     expect(partRes.shieldsRemaining).toBe(1);
     expect(boss.brokenTimer).toBeGreaterThan(0);
 

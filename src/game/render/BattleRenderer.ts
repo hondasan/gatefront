@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -16,7 +15,6 @@ import {
   buildCaptainModel,
   buildEnemyUnitModel,
   buildEquipmentModel,
-  buildHoverCarrierModel,
   buildSquadSoldierModel,
   createSharedUnitAssets,
   type EnemyModelInstance,
@@ -162,8 +160,6 @@ export class BattleRenderer {
   private quality: QualityPreset = 'medium';
   private width = 1280;
   private height = 720;
-  private readonly baseUrl: string;
-  private gltfLoader = new GLTFLoader();
 
   private ambientLight = new THREE.HemisphereLight('#cbd5e1', '#1e293b', 1.15);
   private sunLight = new THREE.DirectionalLight('#f8fafc', 1.75);
@@ -179,6 +175,8 @@ export class BattleRenderer {
   private waterMat!: THREE.MeshStandardMaterial;
   private bridgeSegments: THREE.Group[] = [];
   private buildingSegments: THREE.Group[] = [];
+  private lanternLights: THREE.Object3D[] = [];
+  private moonMesh!: THREE.Mesh;
   private buildingMat!: THREE.MeshStandardMaterial;
   private pylonMat!: THREE.MeshStandardMaterial;
   private cableMat!: THREE.MeshBasicMaterial;
@@ -214,7 +212,6 @@ export class BattleRenderer {
   private lastCaptainEvoTier = 0;
   private evoBounceTimer = 0;
   private captainScaleMult = 1.0;
-  private captainIsGlb = false;
   private currentPrimaryId = 'primary_blue_falcon';
   private markerSprite!: THREE.Sprite;
   private markerMat!: THREE.SpriteMaterial;
@@ -252,11 +249,15 @@ export class BattleRenderer {
   private dummy = new THREE.Object3D();
   private tmpColor = new THREE.Color();
 
-  // 動的マップ
+  // 動的マップ（和風3D鳥居）
   private gateMeshes = new Map<number, GateMeshBundle>();
-  private gatePillarGeo = new THREE.BoxGeometry(0.28, 3.25, 0.32);
-  private gateBeamGeo = new THREE.BoxGeometry(4.52, 0.28, 0.32);
-  private gatePanelGeo = new THREE.PlaneGeometry(4.05, 2.85);
+  private gatePillarGeo = new THREE.CylinderGeometry(0.16, 0.2, 3.25, 10);
+  private gateBaseGeo = new THREE.CylinderGeometry(0.27, 0.32, 0.42, 10);
+  private gateKasagiGeo = new THREE.BoxGeometry(5.15, 0.26, 0.38);
+  private gateShimakiGeo = new THREE.BoxGeometry(4.78, 0.16, 0.3);
+  private gateNukiGeo = new THREE.BoxGeometry(4.56, 0.17, 0.22);
+  private gateGakuzukaGeo = new THREE.BoxGeometry(0.46, 0.52, 0.28);
+  private gatePanelGeo = new THREE.PlaneGeometry(3.85, 2.55);
   private gateFloorGlowGeo = new THREE.PlaneGeometry(4.2, 4.8);
   private hazardMeshes = new Map<number, HazardMeshBundle>();
   private encounterMeshes = new Map<number, THREE.Group>();
@@ -270,8 +271,6 @@ export class BattleRenderer {
   private readonly camCurrentLook = new THREE.Vector3();
 
   private bossBundles = new Map<BossId, BossVisualBundle>();
-  private bossGlbTemplates = new Map<BossId, THREE.Group>();
-  private bossGlbLoading = new Set<BossId>();
   private bossWeakPointGroup!: THREE.Group;
   private bossWeakPointInner!: THREE.Mesh;
   private bossBreakReticle!: THREE.Sprite;
@@ -282,12 +281,11 @@ export class BattleRenderer {
     width: number,
     height: number,
     quality: QualityPreset = 'medium',
-    baseUrl: string = './'
+    _baseUrl: string = './'
   ) {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.quality = quality;
-    this.baseUrl = baseUrl;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: canvas as HTMLCanvasElement,
@@ -434,9 +432,9 @@ export class BattleRenderer {
     this.roadMesh.receiveShadow = true;
     this.scene.add(this.roadMesh);
 
-    // 水色の発光防衛ライン（z = +1.75 に横一線描画）
+    // 神聖な蒼白の防衛結界ライン（z = +1.75 に横一線描画＋両端の小祠ポスト）
     this.defenseLineMat = new THREE.MeshBasicMaterial({
-      color: '#38bdf8',
+      color: '#67e8f9',
       transparent: true,
       opacity: 0.92,
     });
@@ -450,7 +448,7 @@ export class BattleRenderer {
     this.defenseGlowMat = new THREE.MeshBasicMaterial({
       color: '#22d3ee',
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.34,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -463,98 +461,172 @@ export class BattleRenderer {
     defenseGlow.position.set(0, 0.03, 1.75);
     this.scene.add(defenseGlow);
 
+    const shrineWoodMat = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.45 });
+    const shrineRoofMat = new THREE.MeshStandardMaterial({ color: '#1c1917', metalness: 0.35, roughness: 0.45 });
     for (const sx of [-6.55, 6.55]) {
-      const post = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, 0.46, 0.24),
-        this.defenseLineMat
-      );
-      post.position.set(sx, 0.24, 1.75);
-      this.scene.add(post);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.62, 0.24), shrineWoodMat);
+      post.position.set(sx, 0.31, 1.75);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.24, 4), shrineRoofMat);
+      cap.position.set(sx, 0.72, 1.75);
+      cap.rotation.y = Math.PI / 4;
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), this.defenseLineMat);
+      gem.position.set(sx, 0.5, 1.75);
+      this.scene.add(post, cap, gem);
     }
 
-    // 警戒縞ガードレール縁石＋クリーム色ガードブロック（左右常設・路肩余白拡大）
+    // 黒檀石の橋縁石 ＋ 朱色の欄干（手すり＋親柱＋金擬宝珠）
     const stripeTex = this.textures.getHazardStripeTexture();
-    const stripeMat = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.5 });
-    const railMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.5, roughness: 0.4 });
-    const blockMat = new THREE.MeshStandardMaterial({ color: '#e2dcd0', roughness: 0.55 });
+    const stripeMat = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.58 });
+    const vermilionRailMat = new THREE.MeshStandardMaterial({
+      color: '#b91c1c',
+      emissive: '#450a0a',
+      emissiveIntensity: 0.22,
+      roughness: 0.42,
+      metalness: 0.12,
+    });
+    const goldOrnamentMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#a16207',
+      emissiveIntensity: 0.32,
+      metalness: 0.78,
+      roughness: 0.24,
+    });
+    const darkStoneMat = new THREE.MeshStandardMaterial({ color: '#1c1917', roughness: 0.75 });
     for (const side of [-1, 1]) {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.36, 190), stripeMat);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 190), stripeMat);
       curb.position.set(side * 6.75, 0.18, -68);
       curb.receiveShadow = true;
       this.scene.add(curb);
 
-      const outerWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.9, 190), railMat);
-      outerWall.position.set(side * 7.12, 0.45, -68);
-      this.scene.add(outerWall);
+      const lowerBeam = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.28, 190), darkStoneMat);
+      lowerBeam.position.set(side * 7.1, 0.24, -68);
+      this.scene.add(lowerBeam);
+
+      const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 190), vermilionRailMat);
+      midRail.position.set(side * 7.1, 0.68, -68);
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 190), vermilionRailMat);
+      topRail.position.set(side * 7.1, 1.08, -68);
+      this.scene.add(midRail, topRail);
 
       for (let bz = 14; bz > -140; bz -= 6) {
-        const block = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.48, 1.8), blockMat);
-        block.position.set(side * 7.12, 0.72, bz);
-        this.scene.add(block);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.24, 0.26), vermilionRailMat);
+        post.position.set(side * 7.1, 0.62, bz);
+        this.scene.add(post);
+        if (bz % 12 === 0 || bz % 12 === 2) {
+          const giboshi = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), goldOrnamentMat);
+          giboshi.scale.set(1, 1.35, 1);
+          giboshi.position.set(side * 7.1, 1.35, bz);
+          this.scene.add(giboshi);
+        }
       }
     }
 
-    // 斜張橋パイロン（やや内傾）＋扇状吊りケーブル6本＋街灯（5セット循環）
+    // 朱塗りの橋脚鳥居タワー＋揺れる赤い提灯＋篝火（5セット循環）
     this.pylonMat = new THREE.MeshStandardMaterial({
       color: initialStage.palette.pylonColor,
       roughness: 0.42,
-      metalness: 0.2,
+      metalness: 0.15,
     });
     this.cableMat = new THREE.MeshBasicMaterial({ color: initialStage.palette.cableColor });
-    const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.7 });
-    const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe' });
+    const lanternPaperMat = new THREE.MeshBasicMaterial({ color: '#ffedd5' });
+    const lanternRedMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+    const flameCoreMat = new THREE.MeshBasicMaterial({ color: '#fb923c' });
 
     for (let i = 0; i < 5; i++) {
       const seg = new THREE.Group();
       seg.position.z = 10 - i * 32;
 
       for (const side of [-1, 1]) {
-        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.95, 16.5, 1.4), this.pylonMat);
-        pylon.position.set(side * 7.3, 7.6, 0);
-        pylon.rotation.z = side * 0.11;
-        pylon.castShadow = true;
-        seg.add(pylon);
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.56, 14.5, 10), this.pylonMat);
+        pillar.position.set(side * 7.5, 6.6, 0);
+        pillar.castShadow = true;
+        seg.add(pillar);
 
-        // 扇状斜め吊りケーブル6本
-        for (const zOff of [-13, -9, -5, 5, 9, 13]) {
-          const cableGeo = new THREE.CylinderGeometry(0.032, 0.032, 17.5, 4);
-          const cable = new THREE.Mesh(cableGeo, this.cableMat);
-          cable.position.set(side * 7.0, 7.2, zOff * 0.45);
-          cable.rotation.x = zOff > 0 ? -0.62 : 0.62;
-          seg.add(cable);
-        }
+        const baseStone = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.85, 1.2, 10), darkStoneMat);
+        baseStone.position.set(side * 7.5, 0.6, 0);
+        seg.add(baseStone);
 
-        // 街灯
+        const goldBand = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.35, 10), goldOrnamentMat);
+        goldBand.position.set(side * 7.5, 12.2, 0);
+        seg.add(goldBand);
+
+        // 朱の大貫（橋を挟み込むシルエット）
+        const capArm = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.46, 0.9), this.pylonMat);
+        capArm.position.set(side * 6.95, 13.6, 0);
+        seg.add(capArm);
+
+        // 提灯＆篝火（各セグメントの2箇所）
         for (const lz of [-15, 0]) {
-          const pole = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.4, 0.14), lampPoleMat);
-          pole.position.set(side * 6.9, 2.2, lz);
-          seg.add(pole);
-          const arm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 0.12), lampPoleMat);
-          arm.position.set(side * 6.45, 4.35, lz);
+          const woodPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.8, 6), darkStoneMat);
+          woodPole.position.set(side * 6.95, 1.9, lz);
+          seg.add(woodPole);
+
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.1, 0.12), vermilionRailMat);
+          arm.position.set(side * 6.55, 3.72, lz);
           seg.add(arm);
-          const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 0.16), lampGlowMat);
-          bulb.position.set(side * 6.15, 4.28, lz);
-          seg.add(bulb);
+
+          const lantern = new THREE.Group();
+          lantern.position.set(side * 6.22, 3.65, lz);
+          const lBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.56, 8), lanternPaperMat);
+          lBody.position.y = -0.34;
+          const lCapTop = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.08, 8), lanternRedMat);
+          lCapTop.position.y = -0.04;
+          const lCapBot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.08, 8), lanternRedMat);
+          lCapBot.position.y = -0.64;
+          lantern.add(lBody, lCapTop, lCapBot);
+          seg.add(lantern);
+          this.lanternLights.push(lantern);
+
+          // 篝火台（足元の石台＋燃える炎）
+          if (lz === 0) {
+            const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 0.75, 6), darkStoneMat);
+            stand.position.set(side * 6.52, 0.95, 2.2);
+            const fire = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.52, 6), flameCoreMat);
+            fire.position.set(side * 6.52, 1.5, 2.2);
+            seg.add(stand, fire);
+          }
         }
+      }
+
+      // 上空を跨ぐ朱の大橋アーチ梁（橋門）
+      if (i % 2 === 0) {
+        const crossKasagi = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.62, 1.05), this.pylonMat);
+        crossKasagi.position.set(0, 14.1, 0);
+        const crossNuki = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.38, 0.65), vermilionRailMat);
+        crossNuki.position.set(0, 12.1, 0);
+        seg.add(crossKasagi, crossNuki);
       }
 
       this.bridgeSegments.push(seg);
       this.scene.add(seg);
     }
 
-    // 遠景ビル群＋港湾ガントリークレーン（5セット循環）
+    // 遠景：夜空の大きな黄金の満月（霧の影響を受けない遠景シンボル）
+    this.moonMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(18, 36),
+      new THREE.MeshBasicMaterial({ color: '#fef08a', fog: false })
+    );
+    this.moonMesh.position.set(-22, 42, -145);
+    this.scene.add(this.moonMesh);
+
+    // 遠景：和風城郭（天守閣シルエット＋石垣＋黄金鯱＋暖色障子灯）
     const bldgTex = this.textures.getBuildingWindowTexture(
       initialStage.palette.buildingColor,
       initialStage.palette.buildingEmissive
     );
     this.buildingMat = new THREE.MeshStandardMaterial({
       map: bldgTex,
-      roughness: 0.65,
-      metalness: 0.25,
+      roughness: 0.72,
+      metalness: 0.12,
     });
     this.craneMat = new THREE.MeshStandardMaterial({
       color: initialStage.palette.craneColor,
+      roughness: 0.65,
+    });
+    const roofTileMat = new THREE.MeshStandardMaterial({
+      color: '#0f172a',
       roughness: 0.55,
+      metalness: 0.25,
     });
 
     for (let i = 0; i < 6; i++) {
@@ -562,55 +634,68 @@ export class BattleRenderer {
       bGroup.position.z = 12 - i * 28;
 
       for (const side of [-1, 1]) {
-        const h1 = 22 + ((i * 7 + (side > 0 ? 5 : 2)) % 18);
-        const isCyl = (i + (side > 0 ? 1 : 0)) % 2 === 0;
-        const b1 = new THREE.Mesh(
-          isCyl
-            ? new THREE.CylinderGeometry(4.2, 4.6, h1, 12)
-            : new THREE.BoxGeometry(8.5, h1, 8.5),
-          this.buildingMat
-        );
-        b1.position.set(side * (20 + (i % 2) * 5), h1 * 0.5 - 12, 0);
-        bGroup.add(b1);
+        const baseX = side * (22 + (i % 2) * 5);
+        // 石垣土台
+        const stoneBase = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 8.6, 12, 4), darkStoneMat);
+        stoneBase.rotation.y = Math.PI / 4;
+        stoneBase.position.set(baseX, -6, 0);
+        bGroup.add(stoneBase);
 
-        const h2 = 16 + ((i * 11) % 14);
-        const b2 = new THREE.Mesh(new THREE.BoxGeometry(7.5, h2, 7.5), this.buildingMat);
-        b2.position.set(side * 31, h2 * 0.5 - 12, -12);
-        bGroup.add(b2);
-
-        // 港湾クレーン風構造（一部セグメント）
-        if (i % 2 === 0 && side > 0) {
-          const legL = new THREE.Mesh(new THREE.BoxGeometry(0.7, 22, 0.7), this.craneMat);
-          legL.position.set(14.5, -1, -6);
-          legL.rotation.z = 0.08;
-          bGroup.add(legL);
-          const legR = new THREE.Mesh(new THREE.BoxGeometry(0.7, 22, 0.7), this.craneMat);
-          legR.position.set(17.5, -1, -6);
-          legR.rotation.z = -0.08;
-          bGroup.add(legR);
-          const boom = new THREE.Mesh(new THREE.BoxGeometry(11, 1.1, 1.4), this.craneMat);
-          boom.position.set(13.5, 9.5, -6);
-          bGroup.add(boom);
-
-          // 吊りコンテナ（赤）
-          const containerMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.5 });
-          const container = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.6, 5.2), containerMat);
-          container.position.set(10.5, 5.2, -6);
-          bGroup.add(container);
+        // 重厚な多層天守閣
+        const tiers = (i + (side > 0 ? 1 : 0)) % 2 === 0 ? 3 : 2;
+        let curY = 2;
+        for (let t = 0; t < tiers; t++) {
+          const w = 8.4 - t * 2.1;
+          const h = 4.6 - t * 0.6;
+          const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), this.buildingMat);
+          body.position.set(baseX, curY + h * 0.5, 0);
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.92, 2.2, 4), roofTileMat);
+          roof.rotation.y = Math.PI / 4;
+          roof.position.set(baseX, curY + h + 0.9, 0);
+          bGroup.add(body, roof);
+          curY += h + 1.4;
         }
+        // 最頂部の金鯱風飾り
+        const finial = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.7, 0.4), goldOrnamentMat);
+        finial.position.set(baseX, curY + 0.9, 0);
+        bGroup.add(finial);
+
+        // 奥手の門櫓シルエット
+        const h2 = 12 + ((i * 7) % 10);
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(6.5, h2, 6.5), this.buildingMat);
+        tower.position.set(side * 34, h2 * 0.5 - 12, -12);
+        const towerRoof = new THREE.Mesh(new THREE.ConeGeometry(5.6, 2.4, 4), roofTileMat);
+        towerRoof.rotation.y = Math.PI / 4;
+        towerRoof.position.set(side * 34, h2 - 12 + 1.1, -12);
+        bGroup.add(tower, towerRoof);
       }
 
       this.buildingSegments.push(bGroup);
       this.scene.add(bGroup);
     }
 
-    // 上空遠景の大型ホバー輸送艇
+    // 上空遠景の浮遊鬼火・妖怪灯籠
     for (let i = 0; i < 2; i++) {
-      const carrier = buildHoverCarrierModel();
-      carrier.position.set(i === 0 ? -18 : 20, 18 + i * 3, -45 - i * 28);
-      carrier.scale.setScalar(1.3);
-      this.hoverCarriers.push(carrier);
-      this.scene.add(carrier);
+      const spiritGroup = new THREE.Group();
+      const core = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.95, 0),
+        new THREE.MeshBasicMaterial({ color: i === 0 ? '#38bdf8' : '#fb923c' })
+      );
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(1.6, 0.12, 6, 18),
+        new THREE.MeshBasicMaterial({
+          color: '#fde047',
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      halo.rotation.x = Math.PI / 2;
+      spiritGroup.add(core, halo);
+      spiritGroup.position.set(i === 0 ? -18 : 20, 18 + i * 3, -45 - i * 28);
+      this.hoverCarriers.push(spiritGroup);
+      this.scene.add(spiritGroup);
     }
 
     // 自機（SD隊長）
@@ -680,37 +765,37 @@ export class BattleRenderer {
     this.overdriveRing.visible = false;
     this.scene.add(this.overdriveRing);
 
-    // タイトル背景用の巨大赤メカ＋上空ドローン
+    // 共有ユニットアセット（和風妖怪・足軽モデル用）
+    this.sharedUnitAssets = createSharedUnitAssets();
+
+    // タイトル背景用の大絡繰ボス＋提灯お化け
     const titleMech = buildBossModel('giant_claw');
     this.titleMechGroup = titleMech.root;
     this.titleMechGroup.position.set(3.2, 0, -14);
-    this.titleMechGroup.scale.setScalar(1.35);
+    this.titleMechGroup.scale.setScalar(1.22);
     this.scene.add(this.titleMechGroup);
 
     for (let i = 0; i < 3; i++) {
-      const drone = buildEquipmentModel('summon_falcon_gunship');
-      drone.position.set(-4 + i * 4, 5.2 + (i % 2), -10 - i * 3);
-      drone.scale.setScalar(0.9);
-      this.titleDrones.push(drone);
-      this.scene.add(drone);
+      const lantern = buildEnemyUnitModel('drone', this.sharedUnitAssets);
+      lantern.root.position.set(-4 + i * 4, 5.0 + (i % 2), -10 - i * 3);
+      lantern.root.scale.setScalar(0.95);
+      this.titleDrones.push(lantern.root);
+      this.scene.add(lantern.root);
     }
 
-    // 火力支援爆撃機
+    // 千本火矢の支援飛翔体
     this.bomberGroup = new THREE.Group();
     const fuselage = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.5, 4.2),
-      new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.6 })
+      new THREE.BoxGeometry(0.95, 0.45, 4.2),
+      new THREE.MeshStandardMaterial({ color: '#b91c1c', emissive: '#7f1d1d', emissiveIntensity: 0.3 })
     );
     const wing = new THREE.Mesh(
-      new THREE.BoxGeometry(6.8, 0.16, 1.4),
-      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.4 })
+      new THREE.BoxGeometry(6.4, 0.14, 1.3),
+      new THREE.MeshStandardMaterial({ color: '#facc15', emissive: '#d97706', emissiveIntensity: 0.55 })
     );
     this.bomberGroup.add(fuselage, wing);
     this.bomberGroup.visible = false;
     this.scene.add(this.bomberGroup);
-
-    // 共有ユニットアセット（本格SD敵・随伴兵士モデル用）
-    this.sharedUnitAssets = createSharedUnitAssets();
 
     // 極細・高速・加算合成トレーサー弾幕（純白コア＋加算発光グロー）
     const bulletCoreGeo = new THREE.CylinderGeometry(0.022, 0.022, 1.9, 6);
@@ -907,9 +992,6 @@ export class BattleRenderer {
     this.bossBreakReticle.scale.set(3.2, 3.2, 1);
     this.bossBreakReticle.visible = false;
     this.scene.add(this.bossBreakReticle);
-
-    // Blender生成GLBモデルの非同期プリロード＆差し替え
-    void this.preloadGlbAssets();
 
     // 敵の尾を引く赤いエネルギー弾プール（最大16個）
     const projCoreGeo = new THREE.SphereGeometry(0.15, 10, 10);
@@ -1128,11 +1210,14 @@ export class BattleRenderer {
     this.defenseLineMat.opacity = 0.85 + Math.sin(snap.time * 5) * 0.12;
     this.defenseGlowMat.opacity = 0.26 + Math.sin(snap.time * 5) * 0.08;
 
-    // 斜張橋＆遠景ビル循環
+    // 朱橋＆提灯揺れ＆天守閣循環
     const bridgeSpan = 32 * 5;
     for (let i = 0; i < this.bridgeSegments.length; i++) {
       const z = ((10 - i * 32 + snap.scrollDistance) % bridgeSpan + bridgeSpan) % bridgeSpan - 140;
       this.bridgeSegments[i].position.z = z;
+    }
+    for (let i = 0; i < this.lanternLights.length; i++) {
+      this.lanternLights[i].rotation.z = Math.sin(snap.time * 2.8 + i * 1.1) * 0.14;
     }
     const bldgSpan = 28 * 6;
     for (let i = 0; i < this.buildingSegments.length; i++) {
@@ -1140,7 +1225,7 @@ export class BattleRenderer {
       this.buildingSegments[i].position.z = z;
     }
 
-    // タイトル用巨大赤メカ＆ドローン表示制御
+    // タイトル用大絡繰＆提灯お化け表示制御
     const showTitleScene = snap.cameraMode !== 'battle';
     this.titleMechGroup.visible = showTitleScene;
     if (showTitleScene) {
@@ -1151,17 +1236,18 @@ export class BattleRenderer {
       const d = this.titleDrones[i];
       d.visible = showTitleScene;
       if (showTitleScene) {
-        d.position.y = 5.2 + Math.sin(snap.time * 2.4 + i) * 0.4;
+        d.position.y = 5.0 + Math.sin(snap.time * 2.4 + i) * 0.4;
         d.position.x = -4 + i * 4 + Math.cos(snap.time + i) * 0.8;
       }
     }
 
-    // ホバー輸送艇の遠景巡回
+    // 上空の鬼火灯籠巡回
     for (let i = 0; i < this.hoverCarriers.length; i++) {
       const c = this.hoverCarriers[i];
       c.position.x = (i === 0 ? -18 : 19) + Math.sin(snap.time * 0.35 + i) * 4;
       c.position.y = 18 + i * 3 + Math.sin(snap.time * 1.4 + i) * 0.4;
       c.position.z = -52 - i * 24 + ((snap.time * 3.5) % 40);
+      c.rotation.y = snap.time * 1.6;
     }
 
     // 自機（隊長）＆歩行アニメ＆重装甲＆上半身・右腕リコイル＆マズルフラッシュ＆危険状態更新
@@ -1196,7 +1282,7 @@ export class BattleRenderer {
       this.captainScaleMult += (targetMult - this.captainScaleMult) * Math.min(1, dt * 10);
     }
 
-    const baseCaptainScale = this.captainIsGlb ? 0.8 : 0.76;
+    const baseCaptainScale = 0.76;
     const effectiveScale = baseCaptainScale * this.captainScaleMult;
 
     this.captainEvo1.visible = tier >= 1;
@@ -1212,10 +1298,9 @@ export class BattleRenderer {
     this.captainRightArm.rotation.x = isMovingBattle
       ? -0.78 - recoil * 0.28
       : stride * 0.18;
-    const baseRecoilZ = this.captainIsGlb ? 0.28 : -0.32;
-    const recoilDir = this.captainIsGlb ? -1 : 1;
+    const baseRecoilZ = -0.32;
     this.captainWeaponRecoilGroup.position.z =
-      baseRecoilZ + recoilDir * Math.max(snap.muzzleFlash * 0.75, recoil) * 0.12;
+      baseRecoilZ + Math.max(snap.muzzleFlash * 0.75, recoil) * 0.12;
 
     this.captainScarf.rotation.z = Math.sin(snap.time * 10) * 0.14;
     this.captainScarf.rotation.x = 0.08 + Math.cos(snap.time * 8) * 0.06;
@@ -1313,12 +1398,7 @@ export class BattleRenderer {
       }
       const s = snap.soldiers[i];
       sModel.root.visible = true;
-      const sc =
-        s.tier === 'mech'
-          ? 1.12
-          : s.tier === 'elite'
-            ? 0.92
-            : 0.64 + s.rank * 0.05;
+      const sc = s.tier === 'elite' ? 0.88 : 0.68;
       const phase = snap.time * 11 + i * 0.9;
       const swing = Math.sin(phase);
       const bob = Math.abs(Math.cos(phase)) * 0.07;
@@ -1334,20 +1414,15 @@ export class BattleRenderer {
         sModel.gunMesh.position.z = -0.28 + sRecoil * 0.08;
       }
 
+      // 精鋭侍（elite）は朱赤鎧＋金兜、通常足軽は藍紺鎧＋金紋陣笠
       const bodyMat =
-        s.tier === 'mech' || s.tier === 'elite' || s.rank >= 2
+        s.tier === 'elite'
           ? this.sharedUnitAssets.matSoldierGold
-          : s.rank >= 1
-            ? this.sharedUnitAssets.matSoldierCyanHelm
-            : sModel.baseBodyMat;
+          : sModel.baseBodyMat;
       const headMat =
-        s.tier === 'mech'
-          ? this.sharedUnitAssets.matSoldierCyanHelm
-          : s.tier === 'elite' || s.rank >= 2
-            ? this.sharedUnitAssets.matSoldierGold
-            : s.rank >= 1
-              ? this.sharedUnitAssets.matSoldierCyanHelm
-              : sModel.baseHeadMat;
+        s.tier === 'elite'
+          ? this.sharedUnitAssets.matSoldierGold
+          : sModel.baseHeadMat;
       if (sModel.bodyMesh.material !== bodyMat) sModel.bodyMesh.material = bodyMat;
       if (sModel.headMesh.material !== headMat) sModel.headMesh.material = headMat;
     }
@@ -1451,8 +1526,12 @@ export class BattleRenderer {
         inst.turret.rotation.y = Math.atan2(snap.playerX - e.x, Math.max(2.0, -e.z));
       }
       if (inst.coreOrb) {
-        const pulse = 1 + Math.sin(snap.time * 10 + e.id) * 0.14;
-        inst.coreOrb.scale.setScalar(pulse);
+        if (e.kind === 'barricade') {
+          inst.coreOrb.rotation.x += dt * 7.5;
+        } else {
+          const pulse = 1 + Math.sin(snap.time * 10 + e.id) * 0.14;
+          inst.coreOrb.scale.setScalar(pulse);
+        }
       }
       if (inst.auraRing) {
         inst.auraRing.rotation.z = snap.time * 3.0;
@@ -1624,17 +1703,35 @@ export class BattleRenderer {
       if (!bundle) {
         const group = new THREE.Group();
         const frameMat = new THREE.MeshStandardMaterial({
-          color: '#38bdf8',
-          emissive: '#0284c7',
+          color: '#dc2626',
+          emissive: '#7f1d1d',
           emissiveIntensity: 0.45,
+          roughness: 0.35,
+          fog: false,
+        });
+        const baseStoneMat = new THREE.MeshStandardMaterial({
+          color: '#1c1917',
+          roughness: 0.72,
           fog: false,
         });
         const leftPillar = new THREE.Mesh(this.gatePillarGeo, frameMat);
-        leftPillar.position.set(-2.12, 1.62, 0);
+        leftPillar.position.set(-2.02, 1.72, 0);
         const rightPillar = new THREE.Mesh(this.gatePillarGeo, frameMat);
-        rightPillar.position.set(2.12, 1.62, 0);
-        const topBeam = new THREE.Mesh(this.gateBeamGeo, frameMat);
-        topBeam.position.set(0, 3.22, 0);
+        rightPillar.position.set(2.02, 1.72, 0);
+
+        const leftBase = new THREE.Mesh(this.gateBaseGeo, baseStoneMat);
+        leftBase.position.set(-2.02, 0.21, 0);
+        const rightBase = new THREE.Mesh(this.gateBaseGeo, baseStoneMat);
+        rightBase.position.set(2.02, 0.21, 0);
+
+        const kasagi = new THREE.Mesh(this.gateKasagiGeo, frameMat);
+        kasagi.position.set(0, 3.48, 0);
+        const shimaki = new THREE.Mesh(this.gateShimakiGeo, frameMat);
+        shimaki.position.set(0, 3.28, 0);
+        const nuki = new THREE.Mesh(this.gateNukiGeo, frameMat);
+        nuki.position.set(0, 2.86, 0);
+        const gakuzuka = new THREE.Mesh(this.gateGakuzukaGeo, baseStoneMat);
+        gakuzuka.position.set(0, 3.07, 0);
 
         const panelMat = new THREE.MeshBasicMaterial({
           transparent: true,
@@ -1643,12 +1740,12 @@ export class BattleRenderer {
           fog: false,
         });
         const panel = new THREE.Mesh(this.gatePanelGeo, panelMat);
-        panel.position.set(0, 1.78, 0);
+        panel.position.set(0, 1.48, 0);
 
         const glowMat = new THREE.MeshBasicMaterial({
           color: '#38bdf8',
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.26,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
@@ -1656,7 +1753,18 @@ export class BattleRenderer {
         floorGlow.rotation.x = -Math.PI / 2;
         floorGlow.position.set(0, 0.03, 2.0);
 
-        group.add(leftPillar, rightPillar, topBeam, panel, floorGlow);
+        group.add(
+          leftPillar,
+          rightPillar,
+          leftBase,
+          rightBase,
+          kasagi,
+          shimaki,
+          nuki,
+          gakuzuka,
+          panel,
+          floorGlow
+        );
         this.scene.add(group);
         bundle = { group, frameMat, panelMat, glowMat, lastKey: '' };
         this.gateMeshes.set(g.id, bundle);
@@ -1676,21 +1784,21 @@ export class BattleRenderer {
             : g.visualType === 'jackpot'
               ? '#facc15'
               : g.visualType === 'red'
-                ? '#ef4444'
+                ? '#dc2626'
                 : g.visualType === 'green' || g.visualType === 'subweapon'
                   ? '#10b981'
                   : g.visualType === 'summon'
                     ? '#f97316'
-                    : '#38bdf8';
+                    : '#0284c7';
 
       if (g.hitFlash > 0.2) {
         bundle.frameMat.color.set('#fde047');
         bundle.frameMat.emissive.set('#facc15');
-        bundle.frameMat.emissiveIntensity = 0.9;
+        bundle.frameMat.emissiveIntensity = 0.95;
       } else {
         bundle.frameMat.color.set(frameColor);
         bundle.frameMat.emissive.set(frameColor);
-        bundle.frameMat.emissiveIntensity = 0.45;
+        bundle.frameMat.emissiveIntensity = g.visualType === 'red' ? 0.58 : 0.45;
       }
 
       const progBucket = Math.round(g.invertProgress * 4);
@@ -1931,304 +2039,6 @@ export class BattleRenderer {
     }
   }
 
-  private resolveAssetUrl(relPath: string): string {
-    try {
-      return new URL(relPath, this.baseUrl).href;
-    } catch {
-      return relPath;
-    }
-  }
-
-  private async loadGlb(relPath: string, castShadow = true): Promise<THREE.Group | null> {
-    try {
-      const url = this.resolveAssetUrl(relPath);
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const buf = await res.arrayBuffer();
-      return await new Promise<THREE.Group>((resolve, reject) => {
-        this.gltfLoader.parse(
-          buf,
-          '',
-          (gltf) => {
-            gltf.scene.traverse((obj) => {
-              if ((obj as THREE.Mesh).isMesh) {
-                obj.castShadow = castShadow;
-              }
-            });
-            resolve(gltf.scene);
-          },
-          (err) => reject(err)
-        );
-      });
-    } catch (err) {
-      console.warn(`[BattleRenderer] GLB load fallback (${relPath}):`, err);
-      return null;
-    }
-  }
-
-  private async preloadGlbAssets(): Promise<void> {
-    await Promise.all([
-      this.loadCaptainGlb(),
-      this.loadSoldierGlb(),
-      this.ensureBossGlb('giant_claw'),
-      this.ensureBossGlb('molten_dread'),
-      this.ensureBossGlb('azure_valkyrie'),
-    ]);
-  }
-
-  private async loadCaptainGlb(): Promise<void> {
-    const glb = await this.loadGlb('models/captain.glb');
-    if (!glb) return;
-
-    glb.scale.setScalar(0.8);
-    const prevPos = this.captainGroup.position.clone();
-    const prevRot = this.captainGroup.rotation.clone();
-    this.scene.remove(this.captainGroup);
-
-    const safeDummy = (): THREE.Group => new THREE.Group();
-    this.captainGroup = glb;
-    this.captainUpperBody = glb.getObjectByName('UpperBody') ?? glb;
-    this.captainGroup.position.copy(prevPos);
-    this.captainGroup.rotation.copy(prevRot);
-
-    this.captainScarf = glb.getObjectByName('ScarfTail') ?? glb.getObjectByName('ScarfRoot') ?? safeDummy();
-    this.captainWeaponRecoilGroup = glb.getObjectByName('WeaponRecoilGroup') ?? safeDummy();
-    this.captainWeaponAnchor = glb.getObjectByName('WeaponAnchor') ?? safeDummy();
-    this.captainHeavyArmor = glb.getObjectByName('HeavyArmor') ?? safeDummy();
-    const glbFlash = glb.getObjectByName('MuzzleFlash');
-    const starFlash = new THREE.Group();
-    const fMat = new THREE.MeshBasicMaterial({
-      color: '#fef08a',
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const cMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      transparent: true,
-      opacity: 0.98,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const sf1 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.09), fMat);
-    const sf2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.09), fMat);
-    const sf3 = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.055, 0.07), cMat);
-    sf3.rotation.z = Math.PI / 4;
-    const sf4 = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.055, 0.07), cMat);
-    sf4.rotation.z = -Math.PI / 4;
-    starFlash.add(sf1, sf2, sf3, sf4);
-    if (glbFlash) {
-      glbFlash.clear();
-      glbFlash.add(starFlash);
-      this.captainMuzzleFlash = glbFlash;
-    } else {
-      starFlash.position.set(0.36, 0.85, 1.0);
-      glb.add(starFlash);
-      this.captainMuzzleFlash = starFlash;
-    }
-    this.captainLeftLeg = glb.getObjectByName('LeftLeg') ?? safeDummy();
-    this.captainRightLeg = glb.getObjectByName('RightLeg') ?? safeDummy();
-    this.captainLeftArm = glb.getObjectByName('LeftArm') ?? safeDummy();
-    this.captainRightArm = glb.getObjectByName('RightArm') ?? safeDummy();
-    this.captainEvo1 = glb.getObjectByName('EvoTier1') ?? safeDummy();
-    this.captainEvo2 = glb.getObjectByName('EvoTier2') ?? safeDummy();
-    this.captainEvo3 = glb.getObjectByName('EvoTier3') ?? safeDummy();
-    this.captainHeavyArmor.visible = false;
-    this.captainEvo1.visible = false;
-    this.captainEvo2.visible = false;
-    this.captainEvo3.visible = false;
-    this.captainMuzzleFlash.visible = false;
-    this.captainIsGlb = true;
-
-    if (this.currentPrimaryId !== 'primary_blue_falcon') {
-      this.captainWeaponAnchor.clear();
-      const model = buildEquipmentModel(this.currentPrimaryId);
-      model.scale.setScalar(0.82);
-      this.captainWeaponAnchor.add(model);
-    }
-
-    this.scene.add(this.captainGroup);
-  }
-
-  private async loadSoldierGlb(): Promise<void> {
-    const template = await this.loadGlb('models/soldier.glb', false);
-    if (!template) return;
-
-    for (let i = 0; i < this.soldierPool.length; i++) {
-      const old = this.soldierPool[i];
-      const clone = template.clone(true);
-      clone.visible = old.root.visible;
-      clone.position.copy(old.root.position);
-      clone.scale.copy(old.root.scale);
-      this.scene.remove(old.root);
-      this.scene.add(clone);
-
-      const bodyMesh =
-        (clone.getObjectByName('BodyMesh') as THREE.Mesh | undefined) ??
-        new THREE.Mesh(this.sharedUnitAssets.geoSoldierBody, this.sharedUnitAssets.matSoldierBlue);
-      const headMesh =
-        (clone.getObjectByName('HeadMesh') as THREE.Mesh | undefined) ??
-        new THREE.Mesh(
-          this.sharedUnitAssets.geoSoldierHead,
-          this.sharedUnitAssets.matSoldierCyanHelm
-        );
-
-      this.soldierPool[i] = {
-        root: clone,
-        leftLeg: clone.getObjectByName('LeftLeg') ?? new THREE.Group(),
-        rightLeg: clone.getObjectByName('RightLeg') ?? new THREE.Group(),
-        bodyMesh,
-        headMesh,
-        gunMesh: clone.getObjectByName('GunMesh') ?? clone.getObjectByName('Weapon') ?? null,
-        baseBodyMat: bodyMesh.material as THREE.Material,
-        baseHeadMat: headMesh.material as THREE.Material,
-      };
-    }
-  }
-
-  private applyBossPbrMaterialOverrides(root: THREE.Group, bossId: BossId): BossEmissiveTarget[] {
-    const emissiveTargets: BossEmissiveTarget[] = [];
-
-    root.traverse((obj) => {
-      if (!(obj as THREE.Mesh).isMesh) return;
-      const mesh = obj as THREE.Mesh;
-      mesh.castShadow = true;
-      if (!mesh.material || Array.isArray(mesh.material)) return;
-
-      const mat = mesh.material.clone();
-      mesh.material = mat;
-      if (!(mat instanceof THREE.MeshStandardMaterial)) return;
-
-      const name = mat.name || '';
-      let isEmissivePart = false;
-
-      // GLB 内不正 texCoord(-1) による白化を防ぐため、テクスチャを全解除して純PBR発色を確定
-      mat.map = null;
-      mat.emissiveMap = null;
-      mat.aoMap = null;
-      mat.metalnessMap = null;
-      mat.roughnessMap = null;
-
-      if (bossId === 'giant_claw') {
-        if (name.includes('Armor')) {
-          mat.color.set('#b91c1c');
-          mat.metalness = 0.55;
-          mat.roughness = 0.32;
-          mat.emissive.set('#450a0a');
-          mat.emissiveIntensity = 0.25;
-        } else if (name.includes('Dark')) {
-          mat.color.set('#1e293b');
-          mat.metalness = 0.72;
-          mat.roughness = 0.34;
-          mat.emissive.set('#020617');
-          mat.emissiveIntensity = 0.1;
-        } else if (name.includes('Hazard')) {
-          mat.color.set('#facc15');
-          mat.metalness = 0.45;
-          mat.roughness = 0.3;
-          mat.emissive.set('#713f12');
-          mat.emissiveIntensity = 0.15;
-        } else if (name.includes('Core')) {
-          mat.color.set('#fb923c');
-          mat.metalness = 0.15;
-          mat.roughness = 0.2;
-          mat.emissive.set('#f59e0b');
-          mat.emissiveIntensity = 1.4;
-          isEmissivePart = true;
-        } else if (name.includes('Shield')) {
-          mat.color.set('#f97316');
-          mat.metalness = 0.2;
-          mat.roughness = 0.25;
-          mat.emissive.set('#ea580c');
-          mat.emissiveIntensity = 1.2;
-          isEmissivePart = true;
-        } else if (name.includes('Steel')) {
-          mat.color.set('#94a3b8');
-          mat.metalness = 0.78;
-          mat.roughness = 0.26;
-        } else if (mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9) {
-          mat.color.set('#475569');
-        }
-      } else if (bossId === 'molten_dread') {
-        if (name.includes('Armor')) {
-          mat.color.set('#292524');
-          mat.metalness = 0.55;
-          mat.roughness = 0.38;
-          mat.emissive.set('#431407');
-          mat.emissiveIntensity = 0.25;
-        } else if (name.includes('Dark')) {
-          mat.color.set('#0c0a09');
-          mat.metalness = 0.72;
-          mat.roughness = 0.4;
-          mat.emissive.set('#000000');
-          mat.emissiveIntensity = 0;
-        } else if (name.includes('Lava')) {
-          mat.color.set('#fb923c');
-          mat.metalness = 0.1;
-          mat.roughness = 0.2;
-          mat.emissive.set('#ea580c');
-          mat.emissiveIntensity = 1.5;
-          isEmissivePart = true;
-        } else if (name.includes('Gold')) {
-          mat.color.set('#facc15');
-          mat.metalness = 0.68;
-          mat.roughness = 0.28;
-        } else if (name.includes('Steel')) {
-          mat.color.set('#64748b');
-          mat.metalness = 0.78;
-          mat.roughness = 0.26;
-        } else if (mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9) {
-          mat.color.set('#292524');
-        }
-      } else {
-        // azure_valkyrie
-        if (name.includes('Armor')) {
-          mat.color.set('#1e3a8a');
-          mat.metalness = 0.58;
-          mat.roughness = 0.3;
-          mat.emissive.set('#0c4a6e');
-          mat.emissiveIntensity = 0.22;
-        } else if (name.includes('Dark')) {
-          mat.color.set('#0f172a');
-          mat.metalness = 0.68;
-          mat.roughness = 0.36;
-        } else if (name.includes('Silver')) {
-          mat.color.set('#cbd5e1');
-          mat.metalness = 0.75;
-          mat.roughness = 0.24;
-        } else if (name.includes('Cyan')) {
-          mat.color.set('#38bdf8');
-          mat.metalness = 0.15;
-          mat.roughness = 0.2;
-          mat.emissive.set('#0284c7');
-          mat.emissiveIntensity = 1.45;
-          isEmissivePart = true;
-        } else if (name.includes('Rose')) {
-          mat.color.set('#fb7185');
-          mat.metalness = 0.15;
-          mat.roughness = 0.2;
-          mat.emissive.set('#e11d48');
-          mat.emissiveIntensity = 1.45;
-          isEmissivePart = true;
-        } else if (mat.color.r > 0.9 && mat.color.g > 0.9 && mat.color.b > 0.9) {
-          mat.color.set('#1e3a8a');
-        }
-      }
-
-      mat.needsUpdate = true;
-      emissiveTargets.push({
-        mat,
-        baseColor: mat.color.clone(),
-        baseEmissive: mat.emissive.clone(),
-        baseIntensity: mat.emissiveIntensity,
-        isEmissivePart,
-      });
-    });
-
-    return emissiveTargets;
-  }
-
   private attachBossRaidEffects(bundle: BossVisualBundle, bossId: BossId): void {
     // 足元の巨大回転・戦術魔法陣風オーラリング
     const auraGroup = new THREE.Group();
@@ -2325,60 +2135,6 @@ export class BattleRenderer {
     bundle.jetFlames = flames;
   }
 
-  private createBossBundleFromGlb(template: THREE.Group, bossId: BossId): BossVisualBundle {
-    const root = template.clone(true);
-    const emissiveTargets = this.applyBossPbrMaterialOverrides(root, bossId);
-
-    const bundle: BossVisualBundle = {
-      root,
-      leftPart: root.getObjectByName('LeftPart') ?? new THREE.Group(),
-      rightPart: root.getObjectByName('RightPart') ?? new THREE.Group(),
-      core: root.getObjectByName('Core') ?? new THREE.Group(),
-      weaponRig: root.getObjectByName('WeaponRig') ?? null,
-      emissiveTargets,
-      isGlb: true,
-      lastLeftVisible: true,
-      lastRightVisible: true,
-    };
-    this.attachBossRaidEffects(bundle, bossId);
-    return bundle;
-  }
-
-  private async ensureBossGlb(bossId: BossId): Promise<void> {
-    if (this.bossGlbTemplates.has(bossId) || this.bossGlbLoading.has(bossId)) return;
-    this.bossGlbLoading.add(bossId);
-    const template = await this.loadGlb(`models/boss_${bossId}.glb`);
-    this.bossGlbLoading.delete(bossId);
-    if (!template) return;
-
-    this.bossGlbTemplates.set(bossId, template);
-
-    // タイトル用巨大メカも GLB へ差し替え（PBR白飛び補正適用）
-    if (bossId === 'giant_claw' && this.titleMechGroup) {
-      const titleClone = template.clone(true);
-      this.applyBossPbrMaterialOverrides(titleClone, 'giant_claw');
-      titleClone.position.copy(this.titleMechGroup.position);
-      titleClone.rotation.copy(this.titleMechGroup.rotation);
-      titleClone.scale.copy(this.titleMechGroup.scale);
-      titleClone.visible = this.titleMechGroup.visible;
-      this.scene.remove(this.titleMechGroup);
-      this.titleMechGroup = titleClone;
-      this.scene.add(this.titleMechGroup);
-    }
-
-    const existing = this.bossBundles.get(bossId);
-    if (existing && !existing.isGlb) {
-      const next = this.createBossBundleFromGlb(template, bossId);
-      next.root.visible = existing.root.visible;
-      next.root.position.copy(existing.root.position);
-      next.lastLeftVisible = existing.lastLeftVisible;
-      next.lastRightVisible = existing.lastRightVisible;
-      this.scene.remove(existing.root);
-      this.scene.add(next.root);
-      this.bossBundles.set(bossId, next);
-    }
-  }
-
   private spawnBurstAndShockwave(
     x: number,
     y: number,
@@ -2432,38 +2188,32 @@ export class BattleRenderer {
 
     let bundle = this.bossBundles.get(snap.boss.id);
     if (!bundle) {
-      const glbTemplate = this.bossGlbTemplates.get(snap.boss.id);
-      if (glbTemplate) {
-        bundle = this.createBossBundleFromGlb(glbTemplate, snap.boss.id);
-      } else {
-        const proc = buildBossModel(snap.boss.id);
-        const procTargets: BossEmissiveTarget[] = [];
-        proc.root.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material instanceof THREE.MeshStandardMaterial) {
-            const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
-            procTargets.push({
-              mat,
-              baseColor: mat.color.clone(),
-              baseEmissive: mat.emissive.clone(),
-              baseIntensity: mat.emissiveIntensity,
-              isEmissivePart: mat.emissiveIntensity > 0.5,
-            });
-          }
-        });
-        bundle = {
-          root: proc.root,
-          leftPart: proc.leftPart,
-          rightPart: proc.rightPart,
-          core: proc.core,
-          weaponRig: null,
-          emissiveTargets: procTargets,
-          isGlb: false,
-          lastLeftVisible: true,
-          lastRightVisible: true,
-        };
-        this.attachBossRaidEffects(bundle, snap.boss.id);
-        void this.ensureBossGlb(snap.boss.id);
-      }
+      const proc = buildBossModel(snap.boss.id);
+      const procTargets: BossEmissiveTarget[] = [];
+      proc.root.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material instanceof THREE.MeshStandardMaterial) {
+          const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
+          procTargets.push({
+            mat,
+            baseColor: mat.color.clone(),
+            baseEmissive: mat.emissive.clone(),
+            baseIntensity: mat.emissiveIntensity,
+            isEmissivePart: mat.emissiveIntensity > 0.5,
+          });
+        }
+      });
+      bundle = {
+        root: proc.root,
+        leftPart: proc.leftPart,
+        rightPart: proc.rightPart,
+        core: proc.core,
+        weaponRig: null,
+        emissiveTargets: procTargets,
+        isGlb: false,
+        lastLeftVisible: true,
+        lastRightVisible: true,
+      };
+      this.attachBossRaidEffects(bundle, snap.boss.id);
       this.bossBundles.set(snap.boss.id, bundle);
       this.scene.add(bundle.root);
     }
@@ -2566,18 +2316,26 @@ export class BattleRenderer {
       );
     }
 
-    // 被弾フラッシュ（白飛びしない暖色控えめ発光）＆攻撃前チャージ発光
-    const hitFlashing = snap.boss.hitFlash > 0.25;
+    // 被弾フラッシュ（装甲色が白飛びしないよう控えめな橙閃光）＆攻撃前チャージ発光
+    const hitFlashing = snap.boss.hitFlash > 0.45;
     const charging = snap.boss.attackCharge > 0.12;
     for (const target of bundle.emissiveTargets) {
       if (hitFlashing) {
-        target.mat.emissive.set('#ffedd5');
-        target.mat.emissiveIntensity = 0.42;
+        if (target.isEmissivePart) {
+          target.mat.emissive.copy(target.baseEmissive);
+          target.mat.emissiveIntensity = target.baseIntensity + 0.35;
+        } else {
+          target.mat.emissive.set('#ea580c');
+          target.mat.emissiveIntensity = 0.15;
+        }
       } else if (charging) {
-        target.mat.emissive.set('#ff4500');
-        target.mat.emissiveIntensity = target.isEmissivePart
-          ? target.baseIntensity + snap.boss.attackCharge * 1.15
-          : 0.35 * snap.boss.attackCharge;
+        if (target.isEmissivePart) {
+          target.mat.emissive.set('#ff4500');
+          target.mat.emissiveIntensity = target.baseIntensity + snap.boss.attackCharge * 0.9;
+        } else {
+          target.mat.emissive.set('#991b1b');
+          target.mat.emissiveIntensity = 0.22 * snap.boss.attackCharge;
+        }
       } else {
         target.mat.emissive.copy(target.baseEmissive);
         target.mat.emissiveIntensity = target.baseIntensity;
@@ -2799,51 +2557,74 @@ export class BattleRenderer {
   private setupCaptainEvolutionRig(): void {
     this.captainEvoRig = new THREE.Group();
 
-    const shoulderArmorMat = new THREE.MeshStandardMaterial({
-      color: '#0f172a',
-      emissive: '#22d3ee',
-      emissiveIntensity: 1.05,
-      metalness: 0.72,
-      roughness: 0.25,
+    const goldArmorMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#d97706',
+      emissiveIntensity: 0.72,
+      metalness: 0.78,
+      roughness: 0.22,
     });
-    const thrusterBodyMat = new THREE.MeshStandardMaterial({
-      color: '#1e293b',
-      metalness: 0.75,
-      roughness: 0.3,
+    const crimsonArmorMat = new THREE.MeshStandardMaterial({
+      color: '#dc2626',
+      emissive: '#7f1d1d',
+      emissiveIntensity: 0.35,
+      metalness: 0.45,
+      roughness: 0.35,
     });
-    const flameMat = new THREE.MeshBasicMaterial({
-      color: '#38bdf8',
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    const darkWoodMat = new THREE.MeshStandardMaterial({
+      color: '#1c1917',
+      roughness: 0.65,
+    });
+    const bannerMat = new THREE.MeshBasicMaterial({
+      color: '#dc2626',
+      side: THREE.DoubleSide,
+    });
+    const bannerGoldMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      side: THREE.DoubleSide,
     });
 
-    // Tier 1: シアンエネルギー肩アーマー ＋ 背面ツインスラスター＆噴射炎 ＋ 足元回転リング
+    // Tier 1（大将 / 1.22x）：巨大な金鍬形前立＋吹き返し＋背中の旗指物＋足元回転陣
     this.evoRigTier1 = new THREE.Group();
     for (const side of [-1, 1] as const) {
-      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.48), shoulderArmorMat);
-      shoulder.position.set(side * 0.58, 1.08, -0.02);
-      shoulder.rotation.z = side * -0.26;
-      this.evoRigTier1.add(shoulder);
-
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.48, 8), thrusterBodyMat);
-      pod.rotation.x = 0.55;
-      pod.position.set(side * 0.24, 0.98, 0.36);
-      this.evoRigTier1.add(pod);
-
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.65, 8), flameMat);
-      flame.rotation.x = Math.PI / 2 + 0.55;
-      flame.position.set(side * 0.24, 0.84, 0.66);
-      this.evoRigTier1.add(flame);
-      this.evoThrusterFlames.push(flame);
+      // 大鍬形（U字の大きく張り出した黄金ツノ）
+      const horn = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.56, 0.06), goldArmorMat);
+      horn.position.set(side * 0.22, 1.88, -0.22);
+      horn.rotation.z = side * -0.42;
+      horn.rotation.y = side * 0.16;
+      const hornTip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.06), goldArmorMat);
+      hornTip.position.set(side * 0.31, 2.16, -0.2);
+      hornTip.rotation.z = side * 0.12;
+      // 兜の吹き返し
+      const fukigaeshi = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.18), crimsonArmorMat);
+      fukigaeshi.position.set(side * 0.34, 1.46, -0.02);
+      fukigaeshi.rotation.z = side * -0.25;
+      this.evoRigTier1.add(horn, hornTip, fukigaeshi);
     }
+    const maedateGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), goldArmorMat);
+    maedateGem.position.set(0, 1.68, -0.24);
+    this.evoRigTier1.add(maedateGem);
+
+    // 背中の旗指物（のぼり旗：朱地に金紋）
+    const poleV = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.78, 6), darkWoodMat);
+    poleV.position.set(0.18, 1.62, 0.34);
+    const poleH = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.04, 0.04), darkWoodMat);
+    poleH.position.set(0.45, 2.48, 0.34);
+    const flagCloth = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 1.18), bannerMat);
+    flagCloth.position.set(0.45, 1.88, 0.34);
+    flagCloth.rotation.y = Math.PI * 0.18;
+    const flagCrest = new THREE.Mesh(new THREE.CircleGeometry(0.14, 12), bannerGoldMat);
+    flagCrest.position.set(0.45, 2.02, 0.355);
+    flagCrest.rotation.y = Math.PI * 0.18;
+    this.evoRigTier1.add(poleV, poleH, flagCloth, flagCrest);
+    this.evoThrusterFlames.push(flagCloth, flagCrest);
+
     this.evoFootRing = new THREE.Mesh(
       new THREE.RingGeometry(0.66, 0.82, 24),
       new THREE.MeshBasicMaterial({
-        color: '#22d3ee',
+        color: '#facc15',
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.6,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -2855,13 +2636,23 @@ export class BattleRenderer {
     this.evoRigTier1.visible = false;
     this.captainEvoRig.add(this.evoRigTier1);
 
-    // Tier 2: 背部V字大型エネルギーウイング（加算合成）＋ 浮遊ビット2基
+    // Tier 2（鬼将軍 / 1.45x）：朱金大鎧大袖（多段肩当て）＋背後に燃える金炎オーラ＋2霊玉
     this.evoRigTier2 = new THREE.Group();
-    const wingUpperGeo = new THREE.BoxGeometry(1.18, 0.32, 0.07);
-    const wingLowerGeo = new THREE.BoxGeometry(0.86, 0.22, 0.06);
+    const flameUpperGeo = new THREE.BoxGeometry(1.12, 0.36, 0.08);
+    const flameLowerGeo = new THREE.BoxGeometry(0.84, 0.24, 0.07);
     for (const side of [-1, 1] as const) {
+      // 二段重ねの大袖
+      const oosodeTop = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.5), crimsonArmorMat);
+      oosodeTop.position.set(side * 0.62, 1.06, -0.02);
+      oosodeTop.rotation.z = side * -0.22;
+      const oosodeRim = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.09, 0.52), goldArmorMat);
+      oosodeRim.position.set(side * 0.64, 0.92, -0.02);
+      oosodeRim.rotation.z = side * -0.22;
+      this.evoRigTier2.add(oosodeTop, oosodeRim);
+
+      // 金炎オーラ翼
       const m1 = new THREE.MeshBasicMaterial({
-        color: '#38bdf8',
+        color: '#f97316',
         transparent: true,
         opacity: 0.84,
         blending: THREE.AdditiveBlending,
@@ -2870,20 +2661,20 @@ export class BattleRenderer {
       const m2 = new THREE.MeshBasicMaterial({
         color: '#fde047',
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.8,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
       this.evoWingMats.push(m1, m2);
 
-      const wUpper = new THREE.Mesh(wingUpperGeo, m1);
-      wUpper.position.set(side * 0.78, 1.38, 0.34);
-      wUpper.rotation.z = side * 0.42;
+      const wUpper = new THREE.Mesh(flameUpperGeo, m1);
+      wUpper.position.set(side * 0.78, 1.38, 0.36);
+      wUpper.rotation.z = side * 0.45;
       wUpper.rotation.y = side * -0.22;
 
-      const wLower = new THREE.Mesh(wingLowerGeo, m2);
-      wLower.position.set(side * 0.64, 1.05, 0.36);
-      wLower.rotation.z = side * 0.16;
+      const wLower = new THREE.Mesh(flameLowerGeo, m2);
+      wLower.position.set(side * 0.64, 1.04, 0.38);
+      wLower.rotation.z = side * 0.18;
       wLower.rotation.y = side * -0.18;
 
       this.evoRigTier2.add(wUpper, wLower);
@@ -2891,17 +2682,18 @@ export class BattleRenderer {
       else this.evoWingsRight.push(wUpper, wLower);
     }
 
-    const bitCoreGeo = new THREE.OctahedronGeometry(0.15, 0);
-    const bitMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+    // 周囲を回る霊玉（計4基、Tier2で2つ・Tier3で4つ）
+    const orbCoreGeo = new THREE.OctahedronGeometry(0.16, 0);
+    const orbMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
     for (let i = 0; i < 4; i++) {
       const bit = new THREE.Group();
-      const bMesh = new THREE.Mesh(bitCoreGeo, bitMat);
+      const bMesh = new THREE.Mesh(orbCoreGeo, orbMat);
       const bRing = new THREE.Mesh(
-        new THREE.TorusGeometry(0.22, 0.03, 6, 16),
+        new THREE.TorusGeometry(0.24, 0.032, 6, 16),
         new THREE.MeshBasicMaterial({
-          color: '#facc15',
+          color: i % 2 === 0 ? '#38bdf8' : '#facc15',
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.9,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
@@ -2914,31 +2706,41 @@ export class BattleRenderer {
     this.evoRigTier2.visible = false;
     this.captainEvoRig.add(this.evoRigTier2);
 
-    // Tier 3: 背後の大型光輪（ヘイロー）＋ 追加浮遊ビット2基（計4基）＋ 高輝度オーラ
+    // Tier 3（天下人 / 1.70x）：背後の雷神の太鼓光輪（黄金リング＋8個の和太鼓）＋追加霊玉2基
     this.evoRigTier3 = new THREE.Group();
     this.evoHaloGroup = new THREE.Group();
-    this.evoHaloGroup.position.set(0, 1.32, 0.42);
-    const haloOuter = new THREE.Mesh(
-      new THREE.TorusGeometry(0.95, 0.045, 8, 36),
+    this.evoHaloGroup.position.set(0, 1.38, 0.44);
+    const raijinRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.02, 0.048, 8, 36),
       new THREE.MeshBasicMaterial({
         color: '#facc15',
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    const haloInner = new THREE.Mesh(
-      new THREE.TorusGeometry(0.68, 0.035, 8, 28),
-      new THREE.MeshBasicMaterial({
-        color: '#e879f9',
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    this.evoHaloGroup.add(haloOuter, haloInner);
+    this.evoHaloGroup.add(raijinRing);
+    const drumBodyMat = new THREE.MeshStandardMaterial({
+      color: '#b91c1c',
+      emissive: '#7f1d1d',
+      emissiveIntensity: 0.4,
+      metalness: 0.35,
+    });
+    const drumSkinMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
+    const drumGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.12, 8);
+    drumGeo.rotateX(Math.PI / 2);
+    const skinGeo = new THREE.CircleGeometry(0.11, 8);
+    for (let d = 0; d < 8; d++) {
+      const ang = (d * Math.PI * 2) / 8;
+      const drum = new THREE.Group();
+      drum.position.set(Math.cos(ang) * 1.02, Math.sin(ang) * 1.02, 0);
+      const body = new THREE.Mesh(drumGeo, drumBodyMat);
+      const skinFront = new THREE.Mesh(skinGeo, drumSkinMat);
+      skinFront.position.z = 0.065;
+      drum.add(body, skinFront);
+      this.evoHaloGroup.add(drum);
+    }
     this.evoRigTier3.add(this.evoHaloGroup);
     if (this.evoOrbitBits[2]) this.evoRigTier3.add(this.evoOrbitBits[2]);
     if (this.evoOrbitBits[3]) this.evoRigTier3.add(this.evoOrbitBits[3]);
@@ -2967,33 +2769,30 @@ export class BattleRenderer {
     this.evoRigTier2.visible = tier >= 2;
     this.evoRigTier3.visible = tier >= 3;
 
-    // 噴射炎＆足元リング
+    // 旗指物のはためき＆足元回転陣
     for (let i = 0; i < this.evoThrusterFlames.length; i++) {
-      const f = this.evoThrusterFlames[i];
-      const pulse = 0.82 + Math.sin(snap.time * 32 + i) * 0.28;
-      f.scale.set(1, pulse, 1);
+      const flag = this.evoThrusterFlames[i];
+      flag.rotation.y = Math.PI * 0.18 + Math.sin(snap.time * 11) * 0.16;
     }
     this.evoFootRing.rotation.z = snap.time * 2.8;
-    // 足元リングは極端に大きくならないよう逆補正
     const invRing = 1 / Math.max(1, this.captainScaleMult * 0.72);
     this.evoFootRing.scale.setScalar(invRing);
 
-    // 進化ウイング羽ばたき＆Tier3プラズマ色変化
+    // 鬼将軍金炎オーラ＆霊玉公転
     if (tier >= 2) {
-      const flap = Math.sin(snap.time * 5.2) * 0.14;
+      const flap = Math.sin(snap.time * 5.8) * 0.14;
       for (const w of this.evoWingsLeft) w.rotation.y = 0.22 + flap;
       for (const w of this.evoWingsRight) w.rotation.y = -0.22 - flap;
       if (tier >= 3) {
-        const hue = (snap.time * 0.35) % 1;
-        this.tmpColor.setHSL(0.11 + Math.sin(hue * Math.PI * 2) * 0.08, 0.95, 0.62);
-        this.evoWingMats[0]?.color.copy(this.tmpColor);
-        this.evoWingMats[2]?.color.copy(this.tmpColor);
-        this.tmpColor.setHSL((0.82 + hue) % 1, 0.92, 0.68);
-        this.evoWingMats[1]?.color.copy(this.tmpColor);
-        this.evoWingMats[3]?.color.copy(this.tmpColor);
+        const pulse = 0.8 + Math.sin(snap.time * 8) * 0.18;
+        this.evoWingMats[0]?.color.set('#facc15');
+        this.evoWingMats[2]?.color.set('#facc15');
+        this.evoWingMats[1]?.color.set('#fef08a');
+        this.evoWingMats[3]?.color.set('#fef08a');
+        for (const m of this.evoWingMats) m.opacity = pulse;
       } else {
-        this.evoWingMats[0]?.color.set('#38bdf8');
-        this.evoWingMats[2]?.color.set('#38bdf8');
+        this.evoWingMats[0]?.color.set('#f97316');
+        this.evoWingMats[2]?.color.set('#f97316');
         this.evoWingMats[1]?.color.set('#fde047');
         this.evoWingMats[3]?.color.set('#fde047');
       }
@@ -3005,32 +2804,32 @@ export class BattleRenderer {
         if (!bit.visible) continue;
         const ang = snap.time * 2.8 + (i * Math.PI * 2) / activeBits;
         bit.position.set(
-          Math.cos(ang) * 1.12,
-          1.22 + Math.sin(ang * 2) * 0.22,
-          Math.sin(ang) * 0.65
+          Math.cos(ang) * 1.15,
+          1.26 + Math.sin(ang * 2) * 0.22,
+          Math.sin(ang) * 0.68
         );
         bit.rotation.y = -ang;
         bit.rotation.x = snap.time * 4;
       }
     }
 
-    // Tier 3 光輪回転＆上昇エネルギーオーラ粒子
+    // 天下人：雷神の太鼓光輪回転＆上昇する金粉オーラ粒子
     if (tier >= 3) {
-      this.evoHaloGroup.rotation.z = snap.time * 1.9;
+      this.evoHaloGroup.rotation.z = snap.time * 1.45;
       if (Math.random() < Math.min(0.45, dt * 18)) {
         const slot = this.particles.find((p) => !p.active);
         if (slot) {
           slot.active = true;
           slot.life = 0;
-          slot.maxLife = 0.45;
-          slot.x = snap.playerX + (Math.random() - 0.5) * 1.1;
-          slot.y = 0.25 + Math.random() * 0.4;
+          slot.maxLife = 0.5;
+          slot.x = snap.playerX + (Math.random() - 0.5) * 1.2;
+          slot.y = 0.25 + Math.random() * 0.45;
           slot.z = (Math.random() - 0.5) * 0.7;
           slot.vx = (Math.random() - 0.5) * 0.8;
           slot.vy = 5.5 + Math.random() * 3.5;
           slot.vz = (Math.random() - 0.5) * 0.8;
-          slot.size = 0.11;
-          slot.color.set(Math.random() < 0.5 ? '#facc15' : '#38bdf8');
+          slot.size = 0.12;
+          slot.color.set(Math.random() < 0.7 ? '#facc15' : '#fef08a');
         }
       }
     }
