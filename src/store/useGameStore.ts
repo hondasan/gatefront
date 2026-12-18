@@ -5,12 +5,17 @@ import type {
   GatefrontSaveData,
   HudState,
   QualityPreset,
+  RouletteSession,
+  SengokuWeaponId,
   UpgradeCardDef,
 } from '../game/data/types';
 import {
   loadSaveData,
   purchaseBaseUpgrade,
+  refundAllBaseUpgradesInSave,
   resetSaveData,
+  selectStartWeaponInSave,
+  unlockWeaponInSave,
   writeSaveData,
 } from './persistence';
 
@@ -20,6 +25,7 @@ export interface StoreState {
   activeModal: ActiveModalType;
   chestChoices: UpgradeCardDef[];
   chestRerollsUsed: number;
+  rouletteSession: RouletteSession | null;
   rendererBackend: 'worker' | 'main' | 'initializing';
 }
 
@@ -27,12 +33,12 @@ export function createInitialHudState(): HudState {
   return {
     screenMode: 'title',
     distance: 0,
-    stageName: '紅月・朱雀大橋',
+    stageName: '壱ノ陣：朱色の大橋',
     tier: 1,
     bossKills: 0,
     hp: 100,
     maxHp: 100,
-    armor: 0,
+    armor: 1,
     maxArmor: 7,
     score: 0,
     combo: 0,
@@ -62,9 +68,9 @@ export function createInitialHudState(): HudState {
     feverActive: false,
     feverRemaining: 0,
     dodgeStreak: 0,
-    primaryWeaponName: 'ブルーホークライフル',
+    primaryWeaponName: '名刀・蒼鷹',
     primaryWeaponId: 'primary_blue_falcon',
-    bulletSummary: '標準弾',
+    bulletSummary: '黄金斬撃',
     equippedSummary: [],
     activeSynergies: [],
     aceChips: [],
@@ -80,6 +86,25 @@ export function createInitialHudState(): HudState {
     laneWarningText: null,
     activeEncounterText: null,
     screenFlash: null,
+    kobanRun: 0,
+    kobanTotal: 60,
+    equippedWeapons: [
+      {
+        id: 'weapon_katana_soyo',
+        name: '名刀・蒼鷹',
+        level: 1,
+        awakened: false,
+        accentColor: '#facc15',
+      },
+    ],
+    activeContracts: [],
+    factionBannerToast: null,
+    synergyToast: null,
+    phoenixRevivesLeft: 0,
+    critChancePct: 5,
+    moveSpeedPct: 100,
+    nextBossDistance: 750,
+    nextBossName: '大絡繰・土蜘蛛',
     runSummary: null,
   };
 }
@@ -95,6 +120,7 @@ class GameStore {
       activeModal: null,
       chestChoices: [],
       chestRerollsUsed: 0,
+      rouletteSession: null,
       rendererBackend: 'initializing',
     };
   }
@@ -139,6 +165,14 @@ class GameStore {
     this.emit();
   }
 
+  setRouletteSession(session: RouletteSession | null): void {
+    this.state = {
+      ...this.state,
+      rouletteSession: session,
+    };
+    this.emit();
+  }
+
   setRendererBackend(backend: 'worker' | 'main'): void {
     if (this.state.rendererBackend === backend) return;
     this.state = { ...this.state, rendererBackend: backend };
@@ -146,7 +180,7 @@ class GameStore {
   }
 
   updateNickname(nickname: string): void {
-    const trimmed = nickname.trim().slice(0, 16) || '指揮官-01';
+    const trimmed = nickname.trim().slice(0, 16) || '若武者-01';
     const updated = writeSaveData({
       ...this.state.save,
       profile: {
@@ -182,6 +216,25 @@ class GameStore {
       this.setSave(res.data);
     }
     return { success: res.success, reason: res.reason };
+  }
+
+  unlockWeapon(weaponId: SengokuWeaponId): { success: boolean; reason?: string } {
+    const res = unlockWeaponInSave(this.state.save, weaponId);
+    if (res.success) {
+      this.setSave(res.data);
+    }
+    return { success: res.success, reason: res.reason };
+  }
+
+  selectStartWeapon(weaponId: SengokuWeaponId): void {
+    const next = selectStartWeaponInSave(this.state.save, weaponId);
+    this.setSave(next);
+  }
+
+  refundAllBaseUpgrades(): number {
+    const res = refundAllBaseUpgradesInSave(this.state.save);
+    this.setSave(res.data);
+    return res.refundedKoban;
   }
 
   resetAllSave(): void {

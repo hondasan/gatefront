@@ -504,4 +504,53 @@ export class AudioEngine {
     this.playNote(this.seGain, 85, 'sawtooth', 0.42, 0.22, now);
     this.playNote(this.seGain, 820, 'sine', 0.36, 0.15, now + 0.02);
   }
+
+  playKobanChime(streak: number = 0): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastOrbSoundAt < 42) return;
+    this.lastOrbSoundAt = nowMs;
+
+    const baseFreq = 1174.66 * Math.pow(1.045, Math.min(10, Math.max(0, streak)));
+    const now = this.ctx.currentTime;
+    this.playNote(this.seGain, baseFreq, 'sine', 0.075, 0.12, now);
+    this.playNote(this.seGain, baseFreq * 2.02, 'triangle', 0.09, 0.08, now + 0.015);
+  }
+
+  playTaikoRollTick(progress: number = 0): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const p = Math.max(0, Math.min(1, progress));
+    this.playTaikoBeat(this.seGain, now, 0.2 + p * 0.14);
+    this.playNote(this.seGain, 440 + p * 440, 'triangle', 0.04, 0.07, now);
+  }
+
+  playRouletteWin(tier: 1 | 3 | 5): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    this.playTaikoBeat(this.seGain, now, 0.42);
+    if (tier >= 3) {
+      this.playHoragai(this.seGain, now + 0.04, 0.5);
+    }
+    const notes =
+      tier === 5
+        ? [587.33, 659.25, 783.99, 880.0, 1174.66, 1567.98]
+        : tier === 3
+          ? [587.33, 783.99, 880.0, 1174.66]
+          : [587.33, 880.0, 1174.66];
+    notes.forEach((f, idx) => {
+      this.playNote(this.seGain!, f, 'triangle', 0.22, 0.24, now + 0.03 + idx * 0.055);
+    });
+  }
+
+  playAwakening(): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    this.playTaikoBeat(this.seGain, now, 0.42);
+    this.playHoragai(this.seGain, now + 0.03, 0.55);
+    const notes = [440.0, 587.33, 659.25, 880.0, 1174.66];
+    notes.forEach((f, idx) => {
+      this.playNote(this.seGain!, f, 'sine', 0.28, 0.2, now + 0.04 + idx * 0.05);
+    });
+  }
 }

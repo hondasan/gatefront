@@ -321,6 +321,8 @@ export class TextureFactory {
         blue: { bgTop: '#072a4a', bgBot: '#0b4d82', border: '#38bdf8', accent: '#bae6fd' },
         green: { bgTop: '#063326', bgBot: '#0c6b4d', border: '#34d399', accent: '#a7f3d0' },
         red: { bgTop: '#4a0b0b', bgBot: '#991b1b', border: '#f87171', accent: '#fecaca' },
+        purple: { bgTop: '#2e1065', bgBot: '#6b21a8', border: '#c084fc', accent: '#f3e8ff' },
+        gold: { bgTop: '#451a03', bgBot: '#b45309', border: '#facc15', accent: '#fef08a' },
         weapon: { bgTop: '#083344', bgBot: '#0e7490', border: '#22d3ee', accent: '#cffafe' },
         subweapon: { bgTop: '#064e3b', bgBot: '#15803d', border: '#4ade80', accent: '#dcfce7' },
         summon: { bgTop: '#431407', bgBot: '#c2410c', border: '#fb923c', accent: '#ffedd5' },
@@ -379,7 +381,9 @@ export class TextureFactory {
       ctx.fillText(labelTop, 256, 44);
 
       const isNumericMain =
-        labelMain === '?' || (labelMain.length <= 5 && /^[+\-×÷0-9%]+$/.test(labelMain));
+        labelMain === '?' ||
+        labelMain === '？' ||
+        (labelMain.length <= 5 && /^[+\-×÷0-9%]+$/.test(labelMain));
       const centerY = visualType === 'red' ? 176 : isNumericMain ? 204 : 178;
 
       // 左右強調矢印

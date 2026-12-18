@@ -26,7 +26,7 @@ function createMemoryStorage(): StorageLike {
 }
 
 describe('persistence (localStorage)', () => {
-  it('初期データ作成・読み書き・基地強化5項目のコスト消費と上限チェックが正しく動作する', () => {
+  it('初期データ作成・読み書き・本陣強化のコスト消費と上限チェックが正しく動作する', () => {
     const storage = createMemoryStorage();
     let save = loadSaveData(storage);
     expect(save.profile.points).toBe(60);
@@ -36,11 +36,11 @@ describe('persistence (localStorage)', () => {
     const failRes = purchaseBaseUpgrade(save, 'startBullets', storage);
     expect(failRes.success).toBe(false);
 
-    // 隊長HP Lv1(コスト55)は購入可能
+    // 生命 Lv1(コスト35)は購入可能で小判残高25になる
     const okRes = purchaseBaseUpgrade(save, 'captainHp', storage);
     expect(okRes.success).toBe(true);
     expect(okRes.data.baseUpgrades.captainHp).toBe(1);
-    expect(okRes.data.profile.points).toBe(5);
+    expect(okRes.data.profile.points).toBe(25);
     save = loadSaveData(storage);
     expect(save.baseUpgrades.captainHp).toBe(1);
   });

@@ -1,11 +1,16 @@
-import { getBaseUpgradeValue } from '../data/baseUpgrades';
+import {
+  getBaseUpgradeValue,
+} from '../data/baseUpgrades';
+import { getBossForEncounter } from '../data/bosses';
 import { getCardRerollCost } from '../data/cards';
 import { EQUIPMENT_MAP } from '../data/equipment';
 import { MUTATOR_MAP, pickRandomMutator } from '../data/mutators';
 import { ROGUE_SKILL_LIST, ROGUE_SKILL_MAP } from '../data/rogueSkills';
-import { getStageForDistance } from '../data/stages';
+import { SENGOKU_WEAPON_MAP } from '../data/sengokuWeapons';
+import { getStageForDistance, STAGE_ROTATION_STEP } from '../data/stages';
 import type {
   ActiveRunSnapshot,
+  DemonContractId,
   FloatingTextEvent,
   FrameSnapshot,
   GameScreenMode,
@@ -15,6 +20,9 @@ import type {
   LightningArcEvent,
   ParticleBurstEvent,
   RogueSkillId,
+  RouletteRewardItem,
+  RouletteSession,
+  RouletteTier,
   ShockwaveEvent,
   StageMutatorDef,
   UpgradeCardDef,
@@ -35,8 +43,8 @@ import { BossSystem } from '../systems/BossSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { DefenseLaneSystem } from '../systems/DefenseLaneSystem';
 import { DodgeSystem } from '../systems/DodgeSystem';
-import { EncounterSystem } from '../systems/EncounterSystem';
-import { GateSystem } from '../systems/GateSystem';
+import { EncounterSystem, FACTION_INFOS } from '../systems/EncounterSystem';
+import { DEMON_CONTRACTS, GateSystem } from '../systems/GateSystem';
 import { UpgradeSystem } from '../systems/UpgradeSystem';
 
 export interface RendererTarget {
@@ -77,6 +85,16 @@ export class GameEngine {
 
   private baseDamagePct = 100;
   private baseBullets = 1;
+  private baseFireRateBonusPct = 0;
+  private baseMoveSpeedMul = 1.0;
+  private baseCritBonus = 0;
+  private baseSupportChargeMul = 1.0;
+  private baseKobanGainMul = 1.0;
+  private baseKobanMagnetMul = 1.0;
+  private baseChestLuckPct = 0;
+  private phoenixRevivesLeft = 0;
+  private phoenixInvulnTimer = 0;
+
   private bonusDamagePct = 0;
   private bonusFireRatePct = 0;
   private bonusBullets = 0;
@@ -86,6 +104,22 @@ export class GameEngine {
   private overdriveDurationBonus = 0;
   private gateInvertSpeedMul = 1.0;
   private pressureReliefBonus = 0;
+
+  private kobanRun = 0;
+  private bloodFestivalTimer = 0;
+  private goldenTemptationTimer = 0;
+  private lastStandActive = false;
+  private oneVsThousandActive = false;
+  private factionBannerToast: {
+    id: number;
+    title: string;
+    subtitle: string;
+    accentColor: string;
+    ttl: number;
+  } | null = null;
+  private synergyToast: { id: number; text: string; ttl: number } | null = null;
+  private activeRouletteSession: RouletteSession | null = null;
+  private pendingRouletteAfterTransition = false;
 
   private supportCharge = 15;
   private supportCooldownRemaining = 0;
@@ -135,6 +169,7 @@ export class GameEngine {
     age: number;
     scoreValue: number;
     feverValue: number;
+    kobanValue: number;
   }> = [];
   private orbPickupStreak = 0;
   private orbStreakTimer = 0;
@@ -225,13 +260,32 @@ export class GameEngine {
       this.maxArmor,
       getBaseUpgradeValue('startArmor', save.baseUpgrades.startArmor)
     );
-    this.supportCharge = getBaseUpgradeValue('supportCharge', save.baseUpgrades.supportCharge);
+    this.supportCharge = 15;
+    this.baseFireRateBonusPct = getBaseUpgradeValue('fireRate', save.baseUpgrades.fireRate ?? 0);
+    this.baseMoveSpeedMul =
+      getBaseUpgradeValue('moveSpeed', save.baseUpgrades.moveSpeed ?? 0) / 100;
+    this.baseCritBonus =
+      (getBaseUpgradeValue('critRate', save.baseUpgrades.critRate ?? 0) - 5) / 100;
+    const startSoldiers = getBaseUpgradeValue('startSoldiers', save.baseUpgrades.startSoldiers ?? 0);
+    this.baseSupportChargeMul =
+      getBaseUpgradeValue('supportCharge', save.baseUpgrades.supportCharge ?? 0) / 100;
+    this.baseKobanGainMul =
+      getBaseUpgradeValue('kobanGain', save.baseUpgrades.kobanGain ?? 0) / 100;
+    this.baseKobanMagnetMul =
+      getBaseUpgradeValue('kobanMagnet', save.baseUpgrades.kobanMagnet ?? 0) / 100;
+    this.baseChestLuckPct = getBaseUpgradeValue('chestLuck', save.baseUpgrades.chestLuck ?? 0);
+    this.phoenixRevivesLeft = getBaseUpgradeValue(
+      'phoenixTalisman',
+      save.baseUpgrades.phoenixTalisman ?? 0
+    );
+    this.phoenixInvulnTimer = 0;
 
     this.distance = 0;
     this.scrollDistance = 0;
     this.tier = 1;
     this.bossKills = 0;
     this.score = 0;
+    this.kobanRun = 0;
     this.elapsedSec = 0;
     this.playerX = 0;
     this.prevPlayerX = 0;
@@ -245,6 +299,13 @@ export class GameEngine {
     this.overdriveDurationBonus = 0;
     this.gateInvertSpeedMul = 1.0;
     this.pressureReliefBonus = 0;
+    this.bloodFestivalTimer = 0;
+    this.goldenTemptationTimer = 0;
+    this.lastStandActive = false;
+    this.oneVsThousandActive = false;
+    this.activeRouletteSession = null;
+    this.pendingRouletteAfterTransition = false;
+    gameStore.setRouletteSession(null);
 
     this.supportCooldownRemaining = 0;
     this.supportCooldownMax = 16;
@@ -254,10 +315,11 @@ export class GameEngine {
     this.nextBossDistance = 750;
 
     this.gateSystem.reset(0);
-    this.combatSystem.reset(0);
+    const startWeapon = save.selectedStartWeapon ?? 'weapon_katana_soyo';
+    this.combatSystem.reset(startSoldiers, startWeapon);
     this.defenseSystem = new DefenseLaneSystem(0, 0);
     this.dodgeSystem = new DodgeSystem();
-    this.encounterSystem.reset(0, 30);
+    this.encounterSystem.reset(0, 30, this.rng);
     this.bossSystem.activeBoss = null;
     this.enemyProjectiles = [];
     this.pendingFloatingTexts = [];
@@ -283,22 +345,21 @@ export class GameEngine {
     this.upgradeSystem = new UpgradeSystem();
     this.input.reset();
 
-    // 開始1m地点の視界に赤鬼2〜3体・中央回転丸太・金色兵糧箱・最初の2択鳥居（足軽+3 vs 弾数+1）を助走ゼロで即配置
+    const f1 = FACTION_INFOS[this.encounterSystem.activeFactions[0]];
+    const f2 = FACTION_INFOS[this.encounterSystem.activeFactions[1]];
+    this.factionBannerToast = {
+      id: this.nextToastId++,
+      title: `${f1.name} × ${f2.name}`,
+      subtitle: `${this.activeMutator.name} (${this.activeMutator.shortEffect})`,
+      accentColor: this.activeMutator.accentColor,
+      ttl: 2.0,
+    };
+    this.synergyToast = null;
+
+    // 開始1m地点の視界に赤鬼3体・丸太障害物・兵糧箱・最初の青鳥居2択（足軽+2 vs 連射+20%）を助走ゼロで即配置
     this.gateSystem.gates.push(
-      this.gateSystem.createCustomGate({
-        x: -2.35,
-        z: -36,
-        visualType: 'blue',
-        effectKind: 'soldiers',
-        value: 3,
-      }),
-      this.gateSystem.createCustomGate({
-        x: 2.35,
-        z: -36,
-        visualType: 'green',
-        effectKind: 'bullets',
-        value: 1,
-      })
+      this.gateSystem.createBlueTacticalGate(-2.35, -36, 1, this.rng, 'soldiers'),
+      this.gateSystem.createBlueTacticalGate(2.35, -36, 1, this.rng, 'fire_rate')
     );
     for (const [rx, rz] of [
       [-2.4, -23],
@@ -350,6 +411,9 @@ export class GameEngine {
         this.bonusDamagePct += 180;
         this.supportCharge = 100;
       }
+      if (params.get('qaRoulette') === '1') {
+        this.pendingRouletteAfterTransition = true;
+      }
       if (params.get('qaShowcase') === '1') {
         const evoParam = Number(params.get('qaEvo') ?? '3');
         if (evoParam >= 3) {
@@ -362,20 +426,19 @@ export class GameEngine {
         this.combatSystem.addSoldiers(14);
         this.bonusDamagePct += 140;
         this.supportCharge = 100;
-        this.upgradeSystem.grantRogueSkill('chain_lightning');
-        this.upgradeSystem.grantRogueSkill('chain_lightning');
-        this.upgradeSystem.grantRogueSkill('homing_missiles');
-        this.upgradeSystem.grantRogueSkill('homing_missiles');
-        this.upgradeSystem.grantRogueSkill('orbital_laser');
-        this.upgradeSystem.grantRogueSkill('split_ricochet');
+        this.combatSystem.equipOrUpgradeSengokuWeapon('weapon_matchlock');
+        this.combatSystem.equipOrUpgradeSengokuWeapon('weapon_fuma_shuriken');
+        this.combatSystem.equipOrUpgradeSengokuWeapon('weapon_naginata');
+        this.combatSystem.equipOrUpgradeSengokuWeapon('weapon_onibi_pool');
         this.gateSystem.gates = [
-          this.gateSystem.createMysteryGate(-2.35, -34, 1),
-          this.gateSystem.createRogueSkillGate(2.35, -34, 1, this.rng, 'orbital_laser'),
+          this.gateSystem.createPurpleContractGate(-2.35, -34, 1, this.rng, 'blood_festival'),
+          this.gateSystem.createGoldShrineGate(2.35, -34, 1, this.rng, 'gold_roulette'),
         ];
         this.encounterSystem.spawnGoldenDrone(1, this.rng);
+        this.encounterSystem.spawnChest(-1.2, -16);
         for (const ox of [-3.4, -2.1, -0.8, 0.8, 2.1, 3.4]) {
           this.encounterSystem.spawnEnemy({
-            kind: 'robot',
+            kind: 'ninja',
             x: ox,
             z: -28,
             vz: 6.8,
@@ -389,12 +452,6 @@ export class GameEngine {
     this.screenMode = 'transition';
     gameStore.setModal(null);
     this.audio.setBgmScene('battle');
-    this.showAlert(
-      `陣形: ${this.activeMutator.name}`,
-      'info',
-      this.activeMutator.shortEffect,
-      2
-    );
     this.emitHud();
   }
 
@@ -407,6 +464,23 @@ export class GameEngine {
     const save = gameStore.getSnapshot().save;
     this.baseBullets = getBaseUpgradeValue('startBullets', save.baseUpgrades.startBullets);
     this.baseDamagePct = getBaseUpgradeValue('baseDamage', save.baseUpgrades.baseDamage);
+    this.baseFireRateBonusPct = getBaseUpgradeValue('fireRate', save.baseUpgrades.fireRate ?? 0);
+    this.baseMoveSpeedMul =
+      getBaseUpgradeValue('moveSpeed', save.baseUpgrades.moveSpeed ?? 0) / 100;
+    this.baseCritBonus =
+      (getBaseUpgradeValue('critRate', save.baseUpgrades.critRate ?? 0) - 5) / 100;
+    this.baseSupportChargeMul =
+      getBaseUpgradeValue('supportCharge', save.baseUpgrades.supportCharge ?? 0) / 100;
+    this.baseKobanGainMul =
+      getBaseUpgradeValue('kobanGain', save.baseUpgrades.kobanGain ?? 0) / 100;
+    this.baseKobanMagnetMul =
+      getBaseUpgradeValue('kobanMagnet', save.baseUpgrades.kobanMagnet ?? 0) / 100;
+    this.baseChestLuckPct = getBaseUpgradeValue('chestLuck', save.baseUpgrades.chestLuck ?? 0);
+    this.phoenixRevivesLeft = getBaseUpgradeValue(
+      'phoenixTalisman',
+      save.baseUpgrades.phoenixTalisman ?? 0
+    );
+    this.phoenixInvulnTimer = 0;
 
     this.distance = snapshot.distance;
     this.scrollDistance = snapshot.distance;
@@ -416,6 +490,7 @@ export class GameEngine {
     this.maxHp = snapshot.maxHp;
     this.armor = snapshot.armor;
     this.score = snapshot.score;
+    this.kobanRun = snapshot.kobanRun ?? 0;
     this.elapsedSec = snapshot.elapsedSec;
     this.supportCharge = snapshot.supportCharge;
     this.supportCooldownRemaining = snapshot.supportCooldownRemaining;
@@ -437,7 +512,10 @@ export class GameEngine {
     this.pressureReliefBonus = snapshot.pressureReliefBonus;
 
     this.gateSystem.reset(snapshot.soloGatePassCount);
-    this.combatSystem.reset(snapshot.soldiersCount);
+    this.combatSystem.reset(snapshot.soldiersCount, save.selectedStartWeapon ?? 'weapon_katana_soyo');
+    if (snapshot.equippedWeapons && snapshot.equippedWeapons.length > 0) {
+      this.combatSystem.equippedWeapons = snapshot.equippedWeapons.map((w) => ({ ...w }));
+    }
     this.combatSystem.combo = snapshot.combo;
     this.defenseSystem = new DefenseLaneSystem(snapshot.leftPressure, snapshot.rightPressure);
     this.dodgeSystem = new DodgeSystem();
@@ -546,6 +624,10 @@ export class GameEngine {
     this.lastStageIndex = 0;
     this.gateGrowthLog = null;
     this.gateGrowthLogTimer = 0;
+    this.factionBannerToast = null;
+    this.synergyToast = null;
+    this.activeRouletteSession = null;
+    gameStore.setRouletteSession(null);
     this.audio.setPaused(false);
     this.audio.setBgmScene('title');
     this.audio.playClick();
@@ -675,14 +757,14 @@ export class GameEngine {
       (sum, lv) => sum + lv,
       0
     );
-    const totalLv = equipLv + this.upgradeSystem.getTotalRogueSkillLevels();
+    const weaponsLv = this.combatSystem.equippedWeapons.reduce((sum, w) => sum + w.level, 0);
+    const totalLv = Math.max(equipLv, weaponsLv) + this.upgradeSystem.getTotalRogueSkillLevels();
     const gp = this.upgradeSystem.state.totalGrowthPoints;
-    const armorCount = this.upgradeSystem.state.armorTypeIds.length;
-    const primaryCount = this.upgradeSystem.state.primaryWeaponIds.length;
+    const wCount = this.combatSystem.equippedWeapons.length;
 
-    if (totalLv >= 10 || gp >= 9) return 3;
-    if (totalLv >= 6 || gp >= 5 || primaryCount >= 3) return 2;
-    if (totalLv >= 3 || gp >= 2 || armorCount >= 1 || primaryCount >= 2) return 1;
+    if (totalLv >= 10 || gp >= 9 || wCount >= 5) return 3;
+    if (totalLv >= 6 || gp >= 5 || wCount >= 3) return 2;
+    if (totalLv >= 3 || gp >= 2 || wCount >= 2) return 1;
     return 0;
   }
 
@@ -690,7 +772,7 @@ export class GameEngine {
     return this.combatSystem.computeStats({
       baseDamagePct: this.baseDamagePct,
       bonusDamagePct: this.bonusDamagePct,
-      bonusFireRatePct: this.bonusFireRatePct,
+      bonusFireRatePct: this.bonusFireRatePct + this.baseFireRateBonusPct,
       baseBullets: this.baseBullets,
       bonusBullets: this.bonusBullets,
       bonusRange: this.bonusRange,
@@ -699,6 +781,7 @@ export class GameEngine {
       mutatorDamagePct: this.activeMutator?.damagePct ?? 0,
       mutatorFireRatePct: this.activeMutator?.fireRatePct ?? 0,
       mutatorCritBonus: this.activeMutator?.critBonus ?? 0,
+      baseCritBonus: this.baseCritBonus,
       upgrades: this.upgradeSystem,
     });
   }
@@ -746,6 +829,21 @@ export class GameEngine {
         this.gateGrowthLog = null;
       }
     }
+    if (this.factionBannerToast) {
+      this.factionBannerToast.ttl -= dt;
+      if (this.factionBannerToast.ttl <= 0) {
+        this.factionBannerToast = null;
+      }
+    }
+    if (this.synergyToast) {
+      this.synergyToast.ttl -= dt;
+      if (this.synergyToast.ttl <= 0) {
+        this.synergyToast = null;
+      }
+    }
+    if (this.phoenixInvulnTimer > 0) {
+      this.phoenixInvulnTimer = Math.max(0, this.phoenixInvulnTimer - dt);
+    }
 
     if (this.screenMode === 'title') {
       this.scrollDistance += 4.5 * dt;
@@ -757,6 +855,10 @@ export class GameEngine {
       this.scrollDistance += 10 * dt;
       if (this.transitionTimer >= this.transitionDuration) {
         this.screenMode = 'playing';
+        if (this.pendingRouletteAfterTransition) {
+          this.pendingRouletteAfterTransition = false;
+          this.openSenryobakoRoulette();
+        }
       }
       return;
     }
@@ -766,6 +868,12 @@ export class GameEngine {
     }
 
     this.elapsedSec += dt;
+    if (this.bloodFestivalTimer > 0) {
+      this.bloodFestivalTimer = Math.max(0, this.bloodFestivalTimer - dt);
+    }
+    if (this.goldenTemptationTimer > 0) {
+      this.goldenTemptationTimer = Math.max(0, this.goldenTemptationTimer - dt);
+    }
     const feverWasActive = this.feverTimer > 0;
     if (this.feverTimer > 0) {
       this.feverTimer = Math.max(0, this.feverTimer - dt);
@@ -777,9 +885,9 @@ export class GameEngine {
     const feverActive = this.feverTimer > 0;
     const feverScoreMul = feverActive ? 2 : 1;
     const mutScoreMul = this.activeMutator?.scoreMul ?? 1.0;
-    const mutSupportMul = this.activeMutator?.supportChargeMul ?? 1.0;
+    const mutSupportMul = (this.activeMutator?.supportChargeMul ?? 1.0) * this.baseSupportChargeMul;
     const stats = this.getCurrentStats();
-    const moveSpeed = 13.2 * stats.moveSpeedMul;
+    const moveSpeed = 13.2 * stats.moveSpeedMul * this.baseMoveSpeedMul;
 
     this.prevPlayerX = this.playerX;
     this.playerX = this.input.computeNextX(this.playerX, dt, moveSpeed);
@@ -791,16 +899,20 @@ export class GameEngine {
     if (!bossActive) {
       this.distance += distDelta;
       this.tier = 1 + Math.floor(this.distance / 250);
-      const curStage = getStageForDistance(this.distance).index;
+      const curStage = getStageForDistance(this.distance).stage.index;
       if (curStage !== this.lastStageIndex) {
         this.lastStageIndex = curStage;
         this.activeMutator = pickRandomMutator(this.rng, this.activeMutator?.id);
-        this.showAlert(
-          `新変異: ${this.activeMutator.name}`,
-          'info',
-          this.activeMutator.shortEffect,
-          2
-        );
+        this.encounterSystem.rollFactions(this.rng);
+        const f1 = FACTION_INFOS[this.encounterSystem.activeFactions[0]];
+        const f2 = FACTION_INFOS[this.encounterSystem.activeFactions[1]];
+        this.factionBannerToast = {
+          id: this.nextToastId++,
+          title: `${f1.name} × ${f2.name}`,
+          subtitle: `${this.activeMutator.name} (${this.activeMutator.shortEffect})`,
+          accentColor: this.activeMutator.accentColor,
+          ttl: 2.0,
+        };
       }
     }
 
@@ -875,19 +987,23 @@ export class GameEngine {
     }
 
     // 敵・途中遭遇スポーン＆更新
+    const contractEnemySpeedMul = this.goldenTemptationTimer > 0 ? 1.24 : 1.0;
+    const contractSpawnMul = this.bloodFestivalTimer > 0 ? 1.75 : 1.0;
     this.encounterSystem.updateSpawning(dt, this.tier, bossActive, this.rng, this.distance, {
-      enemySpeedMul: this.activeMutator?.enemySpeedMul ?? 1.0,
+      enemySpeedMul: (this.activeMutator?.enemySpeedMul ?? 1.0) * contractEnemySpeedMul,
       enemyHpMul: this.activeMutator?.enemyHpMul ?? 1.0,
       eliteRateMul: this.activeMutator?.eliteRateMul ?? 1.0,
       goldenDroneRateMul: this.activeMutator?.goldenDroneRateMul ?? 1.0,
+      spawnRateMul: contractSpawnMul,
     });
     const encOutcome = this.encounterSystem.update(
       dt,
       this.playerX,
       this.tier,
       scrollSpeed,
-      this.activeMutator?.enemySpeedMul ?? 1.0,
-      this.distance
+      (this.activeMutator?.enemySpeedMul ?? 1.0) * contractEnemySpeedMul,
+      this.distance,
+      this.baseKobanMagnetMul
     );
 
     for (const leak of encOutcome.leakedEnemies) {
@@ -992,7 +1108,7 @@ export class GameEngine {
     }
     if (bossOutcome.defeated) {
       this.bossKills += 1;
-      this.nextBossDistance += 750;
+      this.nextBossDistance += STAGE_ROTATION_STEP;
       this.score += Math.round(bossOutcome.scoreReward * this.bonusScoreMul * feverScoreMul);
       this.upgradeSystem.grantGrowthPoints(4);
       this.audio.playBossBreak();
@@ -1000,7 +1116,7 @@ export class GameEngine {
       this.loop.triggerHitStop(0.06, 0.08);
       this.triggerScreenFlash('gold', 0.35);
       this.audio.setBgmScene('battle');
-      this.showAlert('大妖討伐! 黄金宝箱出現', 'gold', undefined, 2);
+      this.showAlert('大妖怪討伐! 千両箱出現', 'gold', undefined, 2);
     }
 
     // 戦闘・射撃更新
@@ -1018,7 +1134,10 @@ export class GameEngine {
       effectiveInvertSpeedMul,
       this.rng,
       feverActive,
-      { captainEvolutionTier: curEvoTier }
+      {
+        captainEvolutionTier: curEvoTier,
+        shogunWeaponMul: this.oneVsThousandActive ? 2.0 : 1.0,
+      }
     );
     if (combatOutcome.mainWeaponFired) {
       const muzzleMult = [1.0, 1.22, 1.45, 1.7][curEvoTier] ?? 1.0;
@@ -1103,9 +1222,41 @@ export class GameEngine {
       this.armor = Math.min(this.maxArmor, this.armor + combatOutcome.armorFromRegen);
     }
 
+    const kobanContractMul = this.goldenTemptationTimer > 0 ? 3 : 1;
+    const chestDropMul =
+      (this.bloodFestivalTimer > 0 ? 3 : 1) * (1 + this.baseChestLuckPct / 100);
+
     for (const kp of combatOutcome.killedPositions) {
-      const orbCount = kp.isElite ? 5 : kp.isBarrel ? 4 : 1;
-      this.spawnScoreOrbs(kp.x, kp.z, orbCount, kp.isElite ? 60 : 35, kp.isElite ? 1.0 : 0.6);
+      const orbCount = kp.isElite ? 4 : kp.isBarrel ? 3 : 1;
+      const kobanPerOrb = Math.max(
+        1,
+        Math.round((kp.isElite ? 3 : 1) * this.baseKobanGainMul * kobanContractMul)
+      );
+      this.spawnScoreOrbs(
+        kp.x,
+        kp.z,
+        orbCount,
+        kp.isElite ? 60 : 35,
+        kp.isElite ? 1.0 : 0.6,
+        kobanPerOrb
+      );
+
+      // 千両箱ドロップ判定（確定敵 or エリート45% or 雑魚2.8% × 補正）
+      if (!kp.isBarrel) {
+        const dropChance = kp.guaranteeChest
+          ? 1.0
+          : kp.isElite
+            ? Math.min(0.9, 0.45 * chestDropMul)
+            : Math.min(0.18, 0.028 * chestDropMul);
+        if (this.rng.next() < dropChance) {
+          this.encounterSystem.spawnChest(kp.x, kp.z);
+        }
+      }
+    }
+
+    for (const lp of combatOutcome.lanternPlayerHits) {
+      this.applyIncomingDamage(lp.damage, false, false, stats.damageReduceRatio);
+      if (this.screenMode !== 'playing') return;
     }
 
     for (const k of combatOutcome.kills) {
@@ -1154,11 +1305,11 @@ export class GameEngine {
         x: gd.x,
         y: 2.6,
         z: gd.z,
-        text: `黄金輸送機撃破! ${skRes.name}`,
+        text: `黄金八咫烏撃破! ${skRes.name}`,
         color: '#facc15',
         scale: 1.45,
       });
-      this.showAlert(`黄金ドローン報酬: ${skRes.name} Lv.${skRes.newLevel}`, 'gold', undefined, 2);
+      this.showAlert(`黄金八咫烏報酬: ${skRes.name} Lv.${skRes.newLevel}`, 'gold', undefined, 2);
     }
 
     for (const mr of combatOutcome.killedMysteryRewardElites) {
@@ -1175,12 +1326,14 @@ export class GameEngine {
       });
     }
 
-    // スコアオーブのマグネット吸引更新
+    // 小判＆スコアオーブのマグネット吸引更新
     if (this.scoreOrbs.length > 0) {
+      const pickupRadius = 1.25 * Math.max(1, this.baseKobanMagnetMul);
+      const magnetPullDist = 9.5 * Math.max(1, this.baseKobanMagnetMul);
       const survivingOrbs: typeof this.scoreOrbs = [];
       for (const orb of this.scoreOrbs) {
         orb.age += dt;
-        if (orb.age < 0.25) {
+        if (orb.age < 0.22) {
           orb.vy -= 20 * dt;
           orb.x += orb.vx * dt;
           orb.y += orb.vy * dt;
@@ -1194,19 +1347,24 @@ export class GameEngine {
           const dy = 0.9 - orb.y;
           const dz = 0 - orb.z;
           const dist = Math.hypot(dx, dy, dz);
-          if (dist <= 1.15) {
+          if (dist <= pickupRadius) {
             this.score += Math.round(orb.scoreValue * this.bonusScoreMul * feverScoreMul);
+            this.kobanRun += orb.kobanValue;
             this.addFeverGauge(orb.feverValue);
-            this.audio.playOrbPickup(this.orbPickupStreak++);
+            this.audio.playKobanChime(this.orbPickupStreak++);
             this.orbStreakTimer = 0.45;
             continue;
           }
-          const pullSpeed = Math.min(48, 22 + (orb.age - 0.25) * 45);
-          orb.x += (dx / dist) * pullSpeed * dt;
-          orb.y += (dy / dist) * pullSpeed * dt;
-          orb.z += (dz / dist) * pullSpeed * dt;
+          if (dist <= magnetPullDist || orb.z > -18) {
+            const pullSpeed = Math.min(48, 22 + (orb.age - 0.22) * 48);
+            orb.x += (dx / dist) * pullSpeed * dt;
+            orb.y += (dy / dist) * pullSpeed * dt;
+            orb.z += (dz / dist) * pullSpeed * dt;
+          } else {
+            orb.z += scrollSpeed * dt;
+          }
         }
-        if (orb.age < 5.0) {
+        if (orb.age < 6.0 && orb.z < 6) {
           survivingOrbs.push(orb);
         }
       }
@@ -1316,7 +1474,7 @@ export class GameEngine {
       this.triggerScreenFlash('cyan', 0.3);
       this.showAlert('無双発動!!', 'overdrive', undefined, 2);
     }
-    if (dodgeOutcome.wasHit) {
+    if (dodgeOutcome.wasHit && this.phoenixInvulnTimer <= 0) {
       this.armor = Math.max(0, this.armor - dodgeOutcome.armorBroken);
       this.hp = Math.max(0, this.hp - dodgeOutcome.damageTaken);
       this.audio.playAlert();
@@ -1327,9 +1485,9 @@ export class GameEngine {
       this.emitHud();
     }
 
-    // 宝箱回収 → 自動セーブ & 3択モーダル
+    // 千両箱回収 → ヴァンサバ式 千両箱ルーレット発動
     if (encOutcome.chestPicked && this.screenMode === 'playing') {
-      this.openChestChoiceModal();
+      this.openSenryobakoRoulette();
       return;
     }
 
@@ -1388,8 +1546,18 @@ export class GameEngine {
   }
 
   private applyGateOutcome(g: ReturnType<GateSystem['advanceAndCheckPass']>[number]): void {
-    if (g.isMystery) {
-      this.resolveMysteryGateOutcome();
+    if (g.demonContractId) {
+      this.applyDemonContract(g.demonContractId);
+      return;
+    }
+    if (g.triggerRoulette) {
+      this.audio.playJackpot();
+      this.triggerScreenFlash('gold', 0.4);
+      this.openSenryobakoRoulette();
+      return;
+    }
+    if (g.isOmikuji || g.isMystery) {
+      this.resolveOmikujiOrMystery();
       return;
     }
     const beforeSoldiers = this.combatSystem.soldiersCount;
@@ -1475,7 +1643,11 @@ export class GameEngine {
       this.syncUnlockedEquipment();
       this.handleEquipmentAwakening(g.grantEquipmentId, res.awakeningTier);
       for (const syn of res.newlyActivatedSynergies) {
-        this.showAlert(`連携: ${syn.name}`, 'gold');
+        this.synergyToast = {
+          id: this.nextToastId++,
+          text: `連携発動: ${syn.name}`,
+          ttl: 2.0,
+        };
       }
     }
     if (g.grantRogueSkillId) {
@@ -1523,68 +1695,201 @@ export class GameEngine {
     }
   }
 
-  private resolveMysteryGateOutcome(): void {
+  private applyDemonContract(contractId: DemonContractId): void {
+    const info = DEMON_CONTRACTS[contractId];
     this.upgradeSystem.grantGrowthPoints(1);
-    const roll = this.rng.next();
-    if (roll < 0.34) {
-      const picked = this.rng.pick(ROGUE_SKILL_LIST);
-      const skRes = this.upgradeSystem.grantRogueSkill(picked.id);
-      this.audio.playJackpot();
-      this.triggerScreenFlash('gold', 0.36);
-      this.addCameraShake(0.45);
-      this.showAlert(`？大当たり: ${skRes.name} Lv.${skRes.newLevel}`, 'gold', undefined, 2);
-      this.pushFloatingText({
-        x: this.playerX,
-        y: 2.5,
-        z: 0,
-        text: `MYSTERY: ${skRes.name}!`,
-        color: '#e879f9',
-        scale: 1.45,
-      });
-    } else if (roll < 0.62) {
-      const reinforcements = this.rng.int(8, 12);
-      this.combatSystem.addSoldiers(reinforcements);
-      this.audio.playGateInvert();
-      this.triggerScreenFlash('cyan', 0.3);
-      this.showAlert(`？兵士大量増援 +${reinforcements}!`, 'safe', undefined, 2);
-      this.pushFloatingText({
-        x: this.playerX,
-        y: 2.5,
-        z: 0,
-        text: `兵士 +${reinforcements}!!`,
-        color: '#38bdf8',
-        scale: 1.45,
-      });
-    } else if (roll < 0.84) {
-      this.feverTimer = Math.max(this.feverTimer, 10.0);
-      this.feverGauge = 0;
+    this.audio.playEvolution(1);
+    this.triggerScreenFlash('cyan', 0.3);
+    this.addCameraShake(0.4);
+    if (contractId === 'blood_festival') {
+      this.bloodFestivalTimer = 20;
+    } else if (contractId === 'golden_temptation') {
+      this.goldenTemptationTimer = 20;
+    } else if (contractId === 'last_stand') {
+      this.hp = Math.max(1, Math.round(this.hp * 0.75));
+      this.bonusDamagePct += 50;
+      this.lastStandActive = true;
+    } else if (contractId === 'one_vs_thousand') {
+      const cut = Math.floor(this.combatSystem.soldiersCount / 2);
+      if (cut > 0) this.combatSystem.addSoldiers(-cut);
+      this.oneVsThousandActive = true;
+    }
+    this.gateGrowthLog = {
+      id: this.nextGrowthLogId++,
+      text: `妖魔契約: ${info.name}`,
+      positive: true,
+    };
+    this.gateGrowthLogTimer = 1.6;
+    this.showAlert(`${info.name}!`, 'overdrive', undefined, 2);
+  }
+
+  private resolveOmikujiOrMystery(): void {
+    this.upgradeSystem.grantGrowthPoints(1);
+    if (this.rng.next() < 0.52) {
+      // 大吉：無双乱舞発動＋小判雨
+      this.feverTimer = Math.max(this.feverTimer, 8.0);
       this.audio.setFeverMode(true);
-      this.audio.playOverdrive();
+      this.audio.playRouletteWin(3);
       this.triggerScreenFlash('gold', 0.42);
-      this.addCameraShake(0.6);
-      this.showAlert('？超連射FEVER 10秒!', 'gold', undefined, 2);
-      this.pushFloatingText({
-        x: this.playerX,
-        y: 2.6,
-        z: 0,
-        text: 'HYPER FEVER 10s!!',
-        color: '#facc15',
-        scale: 1.5,
-      });
+      this.spawnScoreOrbs(this.playerX, -4, 15, 100, 2, 2);
+      this.gateGrowthLog = {
+        id: this.nextGrowthLogId++,
+        text: '神域大吉! 無双乱舞 & 小判の雨!!',
+        positive: true,
+      };
+      this.gateGrowthLogTimer = 1.8;
+      this.showAlert('大吉! 無双×小判雨!', 'gold', undefined, 2);
     } else {
-      this.encounterSystem.spawnMysteryAmbush(this.tier, this.rng);
+      // 凶：大鬼出現だが撃破で千両箱確定
+      this.encounterSystem.spawnOmikujiOni(this.tier, this.rng);
       this.audio.playAlert();
       this.addCameraShake(0.45);
-      this.showAlert('？強敵襲来! 倒せばスキル報酬', 'warning', undefined, 2);
-      this.pushFloatingText({
-        x: this.playerX,
-        y: 2.5,
-        z: 0,
-        text: 'AMBUSH!!',
-        color: '#fb7185',
-        scale: 1.4,
+      this.gateGrowthLog = {
+        id: this.nextGrowthLogId++,
+        text: '凶! 大鬼出現（討伐で千両箱確定）',
+        positive: false,
+      };
+      this.gateGrowthLogTimer = 1.8;
+      this.showAlert('凶! 大鬼討伐で千両箱!', 'warning', undefined, 2);
+    }
+  }
+
+  openSenryobakoRoulette(): void {
+    const save = gameStore.getSnapshot().save;
+    const luckLv = save.baseUpgrades.chestLuck ?? 0;
+    const fiveRate = 0.05 + luckLv * 0.025;
+    const threeRate = 0.20 + luckLv * 0.05;
+    const roll = this.rng.next();
+    const tier: RouletteTier = roll < fiveRate ? 5 : roll < fiveRate + threeRate ? 3 : 1;
+    const fullHeal = tier === 5;
+
+    const rewards: RouletteRewardItem[] = [];
+    const unlocked = save.unlockedWeapons ?? ['weapon_katana_soyo'];
+    const simWeapons = this.combatSystem.equippedWeapons.map((w) => ({ ...w }));
+
+    for (let i = 0; i < tier; i++) {
+      const ownedIds = simWeapons.map((w) => w.id);
+      const canAddNew = simWeapons.length < 6;
+      const unequippedUnlocked = unlocked.filter((id) => !ownedIds.includes(id));
+
+      if (canAddNew && unequippedUnlocked.length > 0 && (i === 0 || this.rng.next() < 0.52)) {
+        const wid = this.rng.pick(unequippedUnlocked);
+        const def = SENGOKU_WEAPON_MAP[wid];
+        simWeapons.push({ id: wid, level: 1, awakened: false });
+        rewards.push({
+          id: `rw_${i}_${wid}`,
+          kind: 'weapon_new',
+          weaponId: wid,
+          title: `${def.name} 獲得!`,
+          subtitle: '新武器装備',
+          description: def.description,
+          accentColor: def.accentColor,
+          levelAfter: 1,
+          iconKey: wid,
+        });
+        continue;
+      }
+
+      const upgradable = simWeapons.filter((w) => w.level < 5);
+      if (upgradable.length > 0) {
+        const target = this.rng.pick(upgradable);
+        const def = SENGOKU_WEAPON_MAP[target.id];
+        target.level += 1;
+        rewards.push({
+          id: `rw_${i}_${target.id}_${target.level}`,
+          kind: 'weapon_level',
+          weaponId: target.id,
+          title: `${def.name} Lv.${target.level}`,
+          subtitle: '武器鍛錬昇格',
+          description: def.shortTag + 'の威力と手数が上昇！',
+          accentColor: def.accentColor,
+          levelAfter: target.level,
+          iconKey: target.id,
+        });
+        continue;
+      }
+
+      const awakenable = simWeapons.filter((w) => w.level >= 5 && !w.awakened);
+      if (awakenable.length > 0) {
+        const target = this.rng.pick(awakenable);
+        const def = SENGOKU_WEAPON_MAP[target.id];
+        target.awakened = true;
+        rewards.push({
+          id: `rw_${i}_aw_${target.id}`,
+          kind: 'weapon_awaken',
+          weaponId: target.id,
+          title: `奥義開眼!! ${def.awakeningName}`,
+          subtitle: `${def.name} 最終覚醒`,
+          description: def.awakeningDesc,
+          accentColor: '#fde047',
+          levelAfter: 5,
+          iconKey: target.id,
+        });
+        continue;
+      }
+
+      // 全装備極み時は小判大量褒美
+      const kobanBonus = 35 + this.tier * 10;
+      rewards.push({
+        id: `rw_${i}_koban`,
+        kind: 'koban_bonus',
+        title: `千両小判 +${kobanBonus}枚`,
+        subtitle: '軍資金褒美',
+        description: '本陣強化に使える黄金小判を獲得！',
+        accentColor: '#facc15',
+        kobanAmount: kobanBonus,
+        iconKey: 'koban',
       });
     }
+
+    this.activeRouletteSession = { tier, rewards, fullHeal };
+    this.screenMode = 'chest';
+    this.saveRunSnapshot();
+    gameStore.setRouletteSession(this.activeRouletteSession);
+    this.emitHud();
+  }
+
+  completeRouletteSession(): void {
+    const session = this.activeRouletteSession ?? gameStore.getSnapshot().rouletteSession;
+    if (!session) return;
+
+    let awakenedAny = false;
+    for (const item of session.rewards) {
+      if (item.weaponId) {
+        const res = this.combatSystem.equipOrUpgradeSengokuWeapon(item.weaponId);
+        if (res.kind === 'weapon_awaken') {
+          awakenedAny = true;
+        }
+      } else if (item.kind === 'koban_bonus' && item.kobanAmount) {
+        this.kobanRun += item.kobanAmount;
+      }
+    }
+    if (session.fullHeal) {
+      this.hp = this.maxHp;
+      this.armor = Math.min(this.maxArmor, this.armor + 2);
+    }
+
+    this.upgradeSystem.state.chestCount += 1;
+    this.activeRouletteSession = null;
+    gameStore.setRouletteSession(null);
+    this.screenMode = 'playing';
+    this.blurActiveElement();
+    this.audio.setBgmScene('battle');
+    if (awakenedAny) {
+      this.audio.playAwakening();
+      this.triggerScreenFlash('gold', 0.45);
+      this.showAlert('奥義開眼!!', 'gold', undefined, 3);
+    } else if (session.tier >= 3) {
+      this.triggerScreenFlash('gold', 0.35);
+      this.showAlert(
+        session.tier === 5 ? '天下無双5連!!' : '大当たり3連!!',
+        'gold',
+        undefined,
+        2
+      );
+    }
+    this.saveRunSnapshot();
+    this.emitHud();
   }
 
   private applyIncomingDamage(
@@ -1593,6 +1898,9 @@ export class GameEngine {
     isUltimate: boolean,
     damageReduceRatio: number
   ): void {
+    if (this.phoenixInvulnTimer > 0 && !isUltimate) {
+      return;
+    }
     const res = this.dodgeSystem.applyIncomingHit({
       rawDamage,
       armorPiercing,
@@ -1616,6 +1924,30 @@ export class GameEngine {
 
   private checkGameOver(): void {
     if (this.hp > 0 || this.screenMode === 'gameover') return;
+    if (this.phoenixRevivesLeft > 0) {
+      this.phoenixRevivesLeft -= 1;
+      this.hp = Math.max(1, Math.round(this.maxHp * 0.5));
+      this.phoenixInvulnTimer = 2.5;
+      this.audio.playAwakening();
+      this.triggerScreenFlash('gold', 0.5);
+      this.addCameraShake(0.8);
+      this.pendingShockwaves.push({
+        x: this.playerX,
+        z: 0,
+        color: '#fde047',
+        maxRadius: 6.5,
+      });
+      this.pushFloatingText({
+        x: this.playerX,
+        y: 2.8,
+        z: 0,
+        text: '不死鳥の護符 蘇生!!',
+        color: '#fde047',
+        scale: 1.5,
+      });
+      this.showAlert('不死鳥の護符 発動!!', 'gold', undefined, 3);
+      return;
+    }
     this.screenMode = 'gameover';
     this.audio.setBgmScene('title');
 
@@ -1626,21 +1958,26 @@ export class GameEngine {
       distance: this.distance,
       bossKills: this.bossKills,
       durationSec: Math.max(1, Math.round(this.elapsedSec)),
+      earnedKoban: this.kobanRun,
       usedEquipmentIds: usedIds,
     });
     gameStore.setSave(finalized.data);
+    const nextBossDef = getBossForEncounter(this.bossKills);
     this.runSummary = {
       score: Math.floor(this.score),
       distance: Math.floor(this.distance),
       bossKills: this.bossKills,
       durationSec: Math.max(1, Math.round(this.elapsedSec)),
       earnedPoints: finalized.earnedPoints,
+      earnedKoban: finalized.earnedPoints,
+      nextBossDistance: this.nextBossDistance,
+      nextBossName: nextBossDef.name,
       isNewBest: finalized.isNewBest,
     };
     this.emitHud(null, null, null, this.runSummary);
   }
 
-  private openChestChoiceModal(): void {
+  openChestChoiceModal(): void {
     this.screenMode = 'chest';
     this.saveRunSnapshot();
     this.chestRerollsUsed = 0;
@@ -1655,7 +1992,7 @@ export class GameEngine {
       savedAt: new Date().toISOString(),
       rngSeed: this.rng.getSeed(),
       distance: Math.floor(this.distance),
-      stageIndex: getStageForDistance(this.distance).index,
+      stageIndex: getStageForDistance(this.distance).stage.index,
       tier: this.tier,
       bossKills: this.bossKills,
       hp: Math.round(this.hp),
@@ -1701,6 +2038,8 @@ export class GameEngine {
       nextBossDistance: this.nextBossDistance,
       rogueSkills: { ...this.upgradeSystem.state.rogueSkills },
       mutatorId: this.activeMutator?.id,
+      equippedWeapons: this.combatSystem.equippedWeapons.map((w) => ({ ...w })),
+      kobanRun: this.kobanRun,
     };
 
     const nextSave = saveActiveRunSnapshot(gameStore.getSnapshot().save, snapshot);
@@ -1755,7 +2094,8 @@ export class GameEngine {
     z: number,
     count: number,
     scoreEach: number,
-    feverEach: number
+    feverEach: number,
+    kobanEach: number = 1
   ): void {
     for (let i = 0; i < count; i++) {
       if (this.scoreOrbs.length >= 120) {
@@ -1771,6 +2111,7 @@ export class GameEngine {
         age: 0,
         scoreValue: scoreEach,
         feverValue: feverEach,
+        kobanValue: kobanEach,
       });
     }
   }
@@ -1825,10 +2166,49 @@ export class GameEngine {
     runSummary: HudState['runSummary'] = this.runSummary
   ): void {
     const stats = this.getCurrentStats();
-    const stage = getStageForDistance(this.distance);
+    const { stage } = getStageForDistance(this.distance);
     const rank = this.combatSystem.getSoldierRank();
+    const firstSlot = this.combatSystem.equippedWeapons[0];
+    const primaryWeaponName = firstSlot
+      ? SENGOKU_WEAPON_MAP[firstSlot.id]?.name ?? '名刀・蒼鷹'
+      : '名刀・蒼鷹';
     const primaryId = this.upgradeSystem.state.primaryWeaponIds[0] ?? 'primary_blue_falcon';
-    const primaryName = EQUIPMENT_MAP[primaryId]?.name ?? 'ブルーホークライフル';
+    const savePoints = gameStore.getSnapshot().save.profile.points;
+    const nextBossDef = getBossForEncounter(this.bossKills);
+
+    const activeContracts: HudState['activeContracts'] = [];
+    if (this.bloodFestivalTimer > 0) {
+      activeContracts.push({
+        id: 'blood_festival',
+        name: '血祭りの儀',
+        remainingSec: this.bloodFestivalTimer,
+        shortDesc: '湧き激増×宝箱3倍',
+      });
+    }
+    if (this.goldenTemptationTimer > 0) {
+      activeContracts.push({
+        id: 'golden_temptation',
+        name: '黄金の誘惑',
+        remainingSec: this.goldenTemptationTimer,
+        shortDesc: '敵速UP×小判3倍',
+      });
+    }
+    if (this.lastStandActive) {
+      activeContracts.push({
+        id: 'last_stand',
+        name: '背水の陣',
+        remainingSec: null,
+        shortDesc: '攻撃+50%',
+      });
+    }
+    if (this.oneVsThousandActive) {
+      activeContracts.push({
+        id: 'one_vs_thousand',
+        name: '一騎当千',
+        remainingSec: null,
+        shortDesc: '将軍火力2倍',
+      });
+    }
 
     const bulletNames = this.upgradeSystem.state.bulletTypeIds
       .map((id) => EQUIPMENT_MAP[id]?.name)
@@ -1914,9 +2294,9 @@ export class GameEngine {
       feverActive: this.feverTimer > 0,
       feverRemaining: this.feverTimer,
       dodgeStreak: this.dodgeSystem.dodgeStreak,
-      primaryWeaponName: primaryName,
+      primaryWeaponName,
       primaryWeaponId: primaryId,
-      bulletSummary: bulletNames.length > 0 ? bulletNames.join('+') : '標準弾',
+      bulletSummary: bulletNames.length > 0 ? bulletNames.join('+') : '黄金霊弾',
       equippedSummary,
       activeSynergies: this.upgradeSystem.getActiveSynergyDefs().map((s) => ({
         id: s.id,
@@ -1972,6 +2352,32 @@ export class GameEngine {
             ),
           }
         : null,
+      kobanRun: this.kobanRun,
+      kobanTotal: savePoints + this.kobanRun,
+      equippedWeapons: this.combatSystem.equippedWeapons.map((w) => ({
+        id: w.id,
+        name: SENGOKU_WEAPON_MAP[w.id]?.name ?? w.id,
+        level: w.level,
+        awakened: w.awakened,
+        accentColor: SENGOKU_WEAPON_MAP[w.id]?.accentColor ?? '#facc15',
+      })),
+      activeContracts,
+      factionBannerToast: this.factionBannerToast
+        ? {
+            id: this.factionBannerToast.id,
+            title: this.factionBannerToast.title,
+            subtitle: this.factionBannerToast.subtitle,
+            accentColor: this.factionBannerToast.accentColor,
+          }
+        : null,
+      synergyToast: this.synergyToast
+        ? { id: this.synergyToast.id, text: this.synergyToast.text }
+        : null,
+      phoenixRevivesLeft: this.phoenixRevivesLeft,
+      critChancePct: Math.round(stats.critChance * 100),
+      moveSpeedPct: Math.round(stats.moveSpeedMul * this.baseMoveSpeedMul * 100),
+      nextBossDistance: this.nextBossDistance,
+      nextBossName: nextBossDef.name,
       runSummary,
     });
   }
@@ -1979,10 +2385,7 @@ export class GameEngine {
   private render(): void {
     if (!this.renderer) return;
 
-    const stage = getStageForDistance(this.distance);
-    const nextStage = getStageForDistance(this.distance + 1000);
-    const distInStage = this.distance % 1000;
-    const stageBlend = distInStage > 880 ? (distInStage - 880) / 120 : 0;
+    const { stage, nextStage, blend: stageBlend } = getStageForDistance(this.distance);
 
     // 随伴兵士のビジュアル部隊算出（進化Tierごとのクリアランス＋最大32体圧縮）
     const evoTier = this.getCaptainEvolutionTier();
@@ -2058,7 +2461,10 @@ export class GameEngine {
       dangerState: { inDanger, escapeDir },
       overdriveActive: this.dodgeSystem.overdriveTimer > 0,
       feverActive: this.feverTimer > 0,
-      primaryWeaponId: this.upgradeSystem.state.primaryWeaponIds[0] ?? 'primary_blue_falcon',
+      primaryWeaponId:
+        this.combatSystem.equippedWeapons[0]?.id ??
+        this.upgradeSystem.state.primaryWeaponIds[0] ??
+        'primary_blue_falcon',
       soldiers,
       orbs,
       subweapons,
@@ -2080,6 +2486,11 @@ export class GameEngine {
       lightningArcs,
       homingMissiles: this.combatSystem.getHomingMissileSnapshots(),
       orbitalLasers: this.combatSystem.getOrbitalLaserSnapshots(),
+      orbitBlades: this.combatSystem.getOrbitBladeSnapshots(),
+      firePools: this.combatSystem.getFirePoolSnapshots(),
+      lightningStrikes: this.combatSystem.getLightningStrikeSnapshots(),
+      sakuraActive: stage.index === 2 || stage.index === 3,
+      emberActive: stage.index === 1,
       enemyProjectiles: this.enemyProjectiles.map((p) => {
         const progress = Math.min(1, p.elapsed / Math.max(0.05, p.duration));
         const arcY = Math.sin(progress * Math.PI) * 2.1;

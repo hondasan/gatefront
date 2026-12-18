@@ -87,7 +87,7 @@ export function BattleRecordModal() {
             {[
               { label: '最長生存時間', value: `${save.records.longestRunSec} 秒` },
               { label: '前回生存時間', value: `${save.records.lastRunSec} 秒` },
-              { label: '獲得累計ポイント', value: `★ ${save.profile.totalPointsEarned}` },
+              { label: '獲得累計小判', value: `${save.profile.totalPointsEarned.toLocaleString()} 両` },
             ].map((item) => (
               <div
                 key={item.label}

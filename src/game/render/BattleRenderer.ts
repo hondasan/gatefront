@@ -7,13 +7,12 @@ import { EQUIPMENT_MAP } from '../data/equipment';
 import { STAGES } from '../data/stages';
 import type {
   BossId,
+  BulletSpriteKind,
   EnemyVisualKind,
   FrameSnapshot,
   QualityPreset,
 } from '../data/types';
 import {
-  buildEnemyUnitModel,
-  buildEquipmentModel,
   createSharedUnitAssets,
   type EnemyModelInstance,
   type SharedUnitAssets,
@@ -249,12 +248,13 @@ export class BattleRenderer {
 
   // 共有アセット・2.5D弾幕・ユニットプール
   private sharedUnitAssets!: SharedUnitAssets;
-  private bulletShogunInstanced!: THREE.InstancedMesh;
-  private bulletAshigaruInstanced!: THREE.InstancedMesh;
-  private bulletSlashInstanced!: THREE.InstancedMesh;
+  private bulletPools = new Map<BulletSpriteKind, { instanced: THREE.InstancedMesh; max: number }>();
+  private kobanPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private orbitBladePool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private firePoolMeshes: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private lightningStrikePool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
   private missileCoreInstanced!: THREE.InstancedMesh;
   private missileGlowInstanced!: THREE.InstancedMesh;
-  private orbInstanced!: THREE.InstancedMesh;
   private lightningPool: LightningArcItem[] = [];
   private orbitalLaserPool: OrbitalLaserMeshItem[] = [];
   private enemyPool = new Map<number, Enemy2DItem>();
@@ -286,8 +286,8 @@ export class BattleRenderer {
   private gateFloorGlowGeo = new THREE.PlaneGeometry(4.2, 4.8);
   private hazardMeshes = new Map<number, HazardMeshBundle>();
   private encounterMeshes = new Map<number, THREE.Group>();
-  private subweaponMeshes = new Map<string, THREE.Group>();
-  private summonMeshes = new Map<string, THREE.Group>();
+  private subweaponMeshes = new Map<string, { root: THREE.Group; mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>();
+  private summonMeshes = new Map<string, { root: THREE.Group; mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; key: SpriteKey }>();
 
   private readonly camTitlePos = new THREE.Vector3(2.8, 2.1, 6.2);
   private readonly camTitleLook = new THREE.Vector3(0.8, 1.4, -4.5);
@@ -896,46 +896,93 @@ export class BattleRenderer {
     this.bomberGroup = new THREE.Group();
     this.bomberGroup.visible = false;
 
-    // 2.5D 加算合成弾幕 InstancedMesh（将軍金弾・足軽水色霊矢・黄金太刀波）
-    const shogunBulletMat = new THREE.MeshBasicMaterial({
-      map: this.sprites.getTexture('proj_shogun_gold'),
-      transparent: true,
-      opacity: 0.96,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.sprites.bindMaterial('proj_shogun_gold', shogunBulletMat);
-    this.bulletShogunInstanced = new THREE.InstancedMesh(this.spritePlaneGeo, shogunBulletMat, 160);
-    this.initInstancedMesh(this.bulletShogunInstanced);
+    // 2.5D 加算合成弾幕 InstancedMesh プール（全10種武器＋足軽霊矢＋式神弾）
+    const bulletSpecs: Array<{
+      kind: BulletSpriteKind;
+      spriteKey: SpriteKey;
+      max: number;
+      additive: boolean;
+    }> = [
+      { kind: 'shogun_gold', spriteKey: 'proj_shogun_gold', max: 140, additive: true },
+      { kind: 'ashigaru_arrow', spriteKey: 'proj_ashigaru_arrow', max: 220, additive: true },
+      { kind: 'slash_gold', spriteKey: 'proj_slash_gold', max: 90, additive: true },
+      { kind: 'weapon_slash', spriteKey: 'proj_weapon_slash', max: 80, additive: true },
+      { kind: 'weapon_matchlock', spriteKey: 'proj_weapon_matchlock', max: 120, additive: true },
+      { kind: 'weapon_bow', spriteKey: 'proj_weapon_bow', max: 80, additive: true },
+      { kind: 'weapon_shuriken', spriteKey: 'proj_weapon_shuriken', max: 60, additive: false },
+      { kind: 'weapon_cannon', spriteKey: 'proj_weapon_cannon', max: 40, additive: true },
+      { kind: 'weapon_kusarigama', spriteKey: 'proj_weapon_kusarigama', max: 40, additive: false },
+      { kind: 'weapon_ofuda', spriteKey: 'proj_weapon_ofuda', max: 80, additive: false },
+      { kind: 'summon_orb', spriteKey: 'proj_summon_orb', max: 60, additive: true },
+    ];
+    for (const spec of bulletSpecs) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture(spec.spriteKey),
+        transparent: true,
+        opacity: 0.96,
+        alphaTest: spec.additive ? 0 : 0.25,
+        blending: spec.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: !spec.additive,
+        side: THREE.DoubleSide,
+      });
+      this.sprites.bindMaterial(spec.spriteKey, mat);
+      const inst = new THREE.InstancedMesh(this.spritePlaneGeo, mat, spec.max);
+      this.initInstancedMesh(inst);
+      this.bulletPools.set(spec.kind, { instanced: inst, max: spec.max });
+    }
 
-    const ashigaruBulletMat = new THREE.MeshBasicMaterial({
-      map: this.sprites.getTexture('proj_ashigaru_arrow'),
-      transparent: true,
-      opacity: 0.94,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.sprites.bindMaterial('proj_ashigaru_arrow', ashigaruBulletMat);
-    this.bulletAshigaruInstanced = new THREE.InstancedMesh(
-      this.spritePlaneGeo,
-      ashigaruBulletMat,
-      240
-    );
-    this.initInstancedMesh(this.bulletAshigaruInstanced);
+    // 薙刀・旋風 回転刃プール（最大8枚）
+    for (let i = 0; i < 8; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture('proj_weapon_naginata'),
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.sprites.bindMaterial('proj_weapon_naginata', mat);
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+      mesh.rotation.order = 'YXZ';
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.orbitBladePool.push({ mesh, mat });
+    }
 
-    const slashBulletMat = new THREE.MeshBasicMaterial({
-      map: this.sprites.getTexture('proj_slash_gold'),
-      transparent: true,
-      opacity: 0.98,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.sprites.bindMaterial('proj_slash_gold', slashBulletMat);
-    this.bulletSlashInstanced = new THREE.InstancedMesh(this.spritePlaneGeo, slashBulletMat, 90);
-    this.initInstancedMesh(this.bulletSlashInstanced);
+    // 妖術・鬼火の陣 地面プール（最大6枚）
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture('proj_weapon_firepool'),
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.sprites.bindMaterial('proj_weapon_firepool', mat);
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.firePoolMeshes.push({ mesh, mat });
+    }
+
+    // 雷神ノ太刀 縦落雷スプライトプール（最大8本）
+    for (let i = 0; i < 8; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture('proj_weapon_lightning'),
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.sprites.bindMaterial('proj_weapon_lightning', mat);
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.lightningStrikePool.push({ mesh, mat });
+    }
 
     // 千本火矢の雨（降下火矢プール 48本）
     const rainMat = new THREE.MeshBasicMaterial({
@@ -1022,13 +1069,23 @@ export class BattleRenderer {
       });
     }
 
-    // スコア／ポイントオーブ（マグネット吸引・最大120個）
-    this.orbInstanced = new THREE.InstancedMesh(
-      new THREE.OctahedronGeometry(0.24, 0),
-      new THREE.MeshBasicMaterial({ color: '#fde047' }),
-      120
-    );
-    this.initInstancedMesh(this.orbInstanced);
+    // 2.5D 小判スプライトプール（マグネット吸引・最大90枚）
+    for (let i = 0; i < 90; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture('obj_koban'),
+        transparent: true,
+        alphaTest: 0.3,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+        color: '#ffffff',
+      });
+      this.sprites.bindMaterial('obj_koban', mat);
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+      mesh.rotation.x = -0.25;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.kobanPool.push({ mesh, mat });
+    }
 
     // ホーミング・マイクロミサイル InstancedMesh（最大48発・lookAt向けに+Z先端）
     const missileCoreGeo = new THREE.ConeGeometry(0.11, 0.56, 6);
@@ -1176,16 +1233,16 @@ export class BattleRenderer {
     this.bossBreakReticle.visible = false;
     this.scene.add(this.bossBreakReticle);
 
-    // 敵の赤い和風火矢プール（2.5D加算合成板ポリゴン・最大16個）
+    // 敵の赤い妖弾・火矢プール（2.5D加算合成板ポリゴン・最大16個）
     const enemyArrowMat = new THREE.MeshBasicMaterial({
-      map: this.sprites.getTexture('proj_enemy_firearrow'),
+      map: this.sprites.getTexture('proj_enemy_fireball'),
       transparent: true,
       opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.sprites.bindMaterial('proj_enemy_firearrow', enemyArrowMat);
+    this.sprites.bindMaterial('proj_enemy_fireball', enemyArrowMat);
     for (let i = 0; i < 16; i++) {
       const mesh = new THREE.Mesh(this.spritePlaneGeo, enemyArrowMat);
       mesh.rotation.order = 'YXZ';
@@ -1480,13 +1537,21 @@ export class BattleRenderer {
     this.currentPrimaryId = snap.primaryWeaponId;
     const wShape = EQUIPMENT_MAP[this.currentPrimaryId]?.modelShape ?? 'rifle';
     const weaponKey: SpriteKey =
-      wShape === 'shotgun' || wShape === 'wave' || wShape === 'boomerang' || wShape === 'arcgun'
-        ? 'weapon_katana'
-        : wShape === 'pulse' || wShape === 'twin' || wShape === 'beam' || wShape === 'helix'
+      this.currentPrimaryId === 'weapon_matchlock'
+        ? 'weapon_matchlock'
+        : this.currentPrimaryId === 'weapon_hama_bow' || this.currentPrimaryId === 'weapon_ofuda'
           ? 'weapon_bow'
-          : wShape === 'gatling' || wShape === 'cannon' || wShape === 'missile' || wShape === 'railgun'
+          : this.currentPrimaryId === 'weapon_onibi_cannon'
             ? 'weapon_cannon'
-            : 'weapon_matchlock';
+            : this.currentPrimaryId.startsWith('weapon_')
+              ? 'weapon_katana'
+              : wShape === 'shotgun' || wShape === 'wave' || wShape === 'boomerang' || wShape === 'arcgun'
+                ? 'weapon_katana'
+                : wShape === 'pulse' || wShape === 'twin' || wShape === 'beam' || wShape === 'helix'
+                  ? 'weapon_bow'
+                  : wShape === 'gatling' || wShape === 'cannon' || wShape === 'missile' || wShape === 'railgun'
+                    ? 'weapon_cannon'
+                    : 'weapon_matchlock';
     const weaponTex = this.sprites.getTexture(weaponKey);
     if (this.captainWeaponMat.map !== weaponTex) {
       this.captainWeaponMat.map = weaponTex;
@@ -1614,66 +1679,114 @@ export class BattleRenderer {
       sItem.shadow.scale.set(baseH * 0.72, baseH * 0.52, 1);
     }
 
-    // 2.5D 和風弾幕・霊矢・黄金太刀波 InstancedMesh 同期
+    // 2.5D 武器別弾幕・霊矢・太刀波・手裏剣・鎖鎌・霊符 InstancedMesh 同期
     this.dummy.rotation.order = 'YXZ';
-    let shogunCnt = 0;
-    let ashigaruCnt = 0;
-    let slashCnt = 0;
+    const poolCounts = new Map<BulletSpriteKind, number>();
+    for (const k of this.bulletPools.keys()) {
+      poolCounts.set(k, 0);
+    }
 
     for (let i = 0; i < snap.bullets.length; i++) {
       const b = snap.bullets[i];
       const yaw = Math.atan2(-b.vx, -b.vz);
-      const kind =
+      const kind: BulletSpriteKind =
         b.spriteKind ??
         (b.color === '#38bdf8' || b.color === '#22d3ee'
           ? 'ashigaru_arrow'
           : b.isBeam
             ? 'slash_gold'
             : 'shogun_gold');
+      const pool = this.bulletPools.get(kind) ?? this.bulletPools.get('shogun_gold');
+      const resolvedKey: BulletSpriteKind = this.bulletPools.has(kind) ? kind : 'shogun_gold';
+      if (!pool) continue;
+      const idx = poolCounts.get(resolvedKey) ?? 0;
+      if (idx >= pool.max) continue;
 
-      if (kind === 'ashigaru_arrow') {
-        if (ashigaruCnt >= 240) continue;
-        this.dummy.position.set(b.x, b.y, b.z);
+      this.dummy.position.set(b.x, b.y, b.z);
+      if (kind === 'weapon_shuriken' || kind === 'weapon_kusarigama') {
+        this.dummy.rotation.set(-Math.PI * 0.42, 0, b.spinAngle ?? snap.time * 16);
+        this.dummy.scale.set(0.95 * b.scale, 0.95 * b.scale, 1);
+      } else if (kind === 'slash_gold' || kind === 'weapon_slash') {
+        const distGrow = Math.max(1.0, Math.min(2.1, 1.0 + Math.abs(b.z) * 0.022));
+        this.dummy.position.y += 0.08;
+        this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
+        this.dummy.scale.set(2.15 * b.scale * (b.widthScale ?? 1) * distGrow, 1.28 * b.scale * distGrow, 1);
+      } else if (kind === 'ashigaru_arrow') {
         this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
         this.dummy.scale.set(0.42 * b.scale, 1.75 * b.scale, 1);
-        this.dummy.updateMatrix();
-        this.bulletAshigaruInstanced.setMatrixAt(ashigaruCnt++, this.dummy.matrix);
-      } else if (kind === 'slash_gold') {
-        if (slashCnt >= 90) continue;
-        const distGrow = Math.max(1.0, Math.min(2.15, 1.0 + Math.abs(b.z) * 0.024));
-        const w = 2.25 * b.scale * (b.widthScale ?? 1) * distGrow;
-        const h = 1.32 * b.scale * distGrow;
-        this.dummy.position.set(b.x, b.y + 0.08, b.z);
+      } else if (kind === 'weapon_cannon') {
         this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
-        this.dummy.scale.set(w, h, 1);
-        this.dummy.updateMatrix();
-        this.bulletSlashInstanced.setMatrixAt(slashCnt++, this.dummy.matrix);
+        this.dummy.scale.set(0.9 * b.scale, 1.45 * b.scale, 1);
+      } else if (kind === 'weapon_ofuda') {
+        this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
+        this.dummy.scale.set(0.68 * b.scale, 0.95 * b.scale, 1);
+      } else if (kind === 'summon_orb') {
+        this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
+        this.dummy.scale.set(0.65 * b.scale, 0.9 * b.scale, 1);
       } else {
-        if (shogunCnt >= 160) continue;
-        this.dummy.position.set(b.x, b.y, b.z);
         this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
-        this.dummy.scale.set(0.56 * b.scale * (b.widthScale ?? 1), 1.88 * b.scale, 1);
-        this.dummy.updateMatrix();
-        this.bulletShogunInstanced.setMatrixAt(shogunCnt++, this.dummy.matrix);
+        this.dummy.scale.set(0.54 * b.scale * (b.widthScale ?? 1), 1.85 * b.scale, 1);
       }
+      this.dummy.updateMatrix();
+      pool.instanced.setMatrixAt(idx, this.dummy.matrix);
+      poolCounts.set(resolvedKey, idx + 1);
     }
-    this.bulletShogunInstanced.count = shogunCnt;
-    this.bulletShogunInstanced.instanceMatrix.needsUpdate = true;
-    this.bulletAshigaruInstanced.count = ashigaruCnt;
-    this.bulletAshigaruInstanced.instanceMatrix.needsUpdate = true;
-    this.bulletSlashInstanced.count = slashCnt;
-    this.bulletSlashInstanced.instanceMatrix.needsUpdate = true;
+    for (const [k, pool] of this.bulletPools.entries()) {
+      pool.instanced.count = poolCounts.get(k) ?? 0;
+      pool.instanced.instanceMatrix.needsUpdate = true;
+    }
     this.dummy.rotation.order = 'XYZ';
 
-    // 敵 2.5D妖怪ビルボード＆3Dギミック（丸太・火薬樽・兵糧箱・宝船）同期
+    // 薙刀・旋風 回転刃プール同期
+    for (let i = 0; i < this.orbitBladePool.length; i++) {
+      const slot = this.orbitBladePool[i];
+      const blade = snap.orbitBlades?.[i];
+      if (!blade) {
+        slot.mesh.visible = false;
+        continue;
+      }
+      slot.mesh.visible = true;
+      slot.mesh.position.set(blade.x, blade.y, blade.z);
+      slot.mesh.rotation.set(-Math.PI * 0.42, blade.angle, snap.time * 10);
+      slot.mesh.scale.setScalar(1.35 * blade.scale);
+      slot.mat.color.set(blade.awakened ? '#fef08a' : '#7dd3fc');
+    }
+
+    // 妖術・鬼火の陣 地面プール同期
+    for (let i = 0; i < this.firePoolMeshes.length; i++) {
+      const slot = this.firePoolMeshes[i];
+      const fp = snap.firePools?.[i];
+      if (!fp) {
+        slot.mesh.visible = false;
+        continue;
+      }
+      slot.mesh.visible = true;
+      slot.mesh.position.set(fp.x, 0.08, fp.z);
+      const pulse = 1 + Math.sin(snap.time * 9 + i) * 0.06;
+      slot.mesh.scale.setScalar(fp.radius * 2.1 * pulse);
+      slot.mesh.rotation.z = snap.time * 1.4;
+      slot.mat.opacity = 0.85 * Math.min(1, fp.intensity * 1.8);
+    }
+
+    // 雷神ノ太刀 縦落雷スプライト同期
+    for (let i = 0; i < this.lightningStrikePool.length; i++) {
+      const slot = this.lightningStrikePool[i];
+      const ls = snap.lightningStrikes?.[i];
+      if (!ls) {
+        slot.mesh.visible = false;
+        continue;
+      }
+      slot.mesh.visible = true;
+      slot.mesh.position.set(ls.x, 4.4, ls.z);
+      slot.mesh.scale.set(2.2 * (0.7 + 0.4 * ls.intensity), 9.0, 1);
+      slot.mat.opacity = Math.min(1, ls.intensity * 1.6);
+    }
+
+    // 敵＆道中オブジェクト 完全2.5Dビルボード同期
     const activeEnemyIds = new Set<number>();
     for (const e of snap.enemies) {
       activeEnemyIds.add(e.id);
-      const is2D =
-        e.kind !== 'barricade' &&
-        e.kind !== 'barrel' &&
-        e.kind !== 'supply_box' &&
-        e.kind !== 'golden_drone';
+      const is2D = true;
 
       let inst = this.enemyPool.get(e.id);
       if (inst && (inst.kind !== e.kind || inst.is2D !== is2D)) {
@@ -1693,32 +1806,22 @@ export class BattleRenderer {
         inst = freeList?.pop();
         if (inst) {
           inst.root.visible = true;
-        } else if (is2D) {
-          inst = this.create2DEnemyPoolItem(e.kind, e.id);
-          this.scene.add(inst.root);
         } else {
-          const m3d = buildEnemyUnitModel(e.kind, this.sharedUnitAssets);
-          inst = {
-            kind: e.kind,
-            is2D: false,
-            root: m3d.root,
-            hpBarGroup: m3d.hpBarGroup,
-            hpBarFill: m3d.hpBarFill,
-            model3D: m3d,
-          };
+          inst = this.create2DEnemyPoolItem(e.kind, e.id);
           this.scene.add(inst.root);
         }
         this.enemyPool.set(e.id, inst);
       }
 
       const hover =
-        e.kind === 'drone' || e.kind === 'golden_drone'
-          ? Math.sin(snap.time * 6 + e.id) * 0.25
+        e.kind === 'drone' || e.kind === 'golden_drone' || e.kind === 'lantern'
+          ? Math.sin(snap.time * 5.5 + e.id) * 0.24
           : 0;
       const spiderHop = e.kind === 'spider' ? Math.abs(Math.sin(snap.time * 12 + e.id)) * 0.26 : 0;
       const isStatic =
         e.kind === 'drone' ||
         e.kind === 'golden_drone' ||
+        e.kind === 'lantern' ||
         e.kind === 'barricade' ||
         e.kind === 'barrel' ||
         e.kind === 'supply_box';
@@ -1836,18 +1939,22 @@ export class BattleRenderer {
       mesh.scale.set(0.65 * pulse, 2.0 * pulse, 1);
     }
 
-    // スコアオーブ InstancedMesh 同期
-    const orbCount = Math.min(120, snap.orbs.length);
-    this.orbInstanced.count = orbCount;
-    for (let i = 0; i < orbCount; i++) {
+    // 2.5D 小判スプライトプール同期
+    const orbCount = Math.min(this.kobanPool.length, snap.orbs.length);
+    for (let i = 0; i < this.kobanPool.length; i++) {
+      const slot = this.kobanPool[i];
+      if (i >= orbCount) {
+        slot.mesh.visible = false;
+        continue;
+      }
       const o = snap.orbs[i];
-      this.dummy.position.set(o.x, o.y, o.z);
-      this.dummy.rotation.set(snap.time * 5 + i, snap.time * 7 + i, 0);
-      this.dummy.scale.setScalar(o.scale);
-      this.dummy.updateMatrix();
-      this.orbInstanced.setMatrixAt(i, this.dummy.matrix);
+      slot.mesh.visible = true;
+      slot.mesh.position.set(o.x, o.y, o.z);
+      slot.mesh.rotation.y = snap.time * 5.2 + i * 0.7;
+      const aspect = this.sprites.getAspect('obj_koban');
+      const sz = 0.56 * o.scale;
+      slot.mesh.scale.set(sz * aspect, sz, 1);
     }
-    this.orbInstanced.instanceMatrix.needsUpdate = true;
 
     // 副武器＆召喚物
     this.syncDynamicEquipmentMeshes(snap);
@@ -1891,40 +1998,97 @@ export class BattleRenderer {
 
   private syncDynamicEquipmentMeshes(snap: FrameSnapshot): void {
     const activeSubIds = new Set(snap.subweapons.map((s) => s.id));
-    for (const [id, mesh] of this.subweaponMeshes.entries()) {
+    for (const [id, bundle] of this.subweaponMeshes.entries()) {
       if (!activeSubIds.has(id)) {
-        this.scene.remove(mesh);
+        this.scene.remove(bundle.root);
+        bundle.mat.dispose();
         this.subweaponMeshes.delete(id);
       }
     }
     for (const sub of snap.subweapons) {
-      let mesh = this.subweaponMeshes.get(sub.id);
-      if (!mesh) {
-        mesh = buildEquipmentModel(sub.id);
-        mesh.scale.setScalar(0.44);
-        this.subweaponMeshes.set(sub.id, mesh);
-        this.scene.add(mesh);
+      let bundle = this.subweaponMeshes.get(sub.id);
+      if (!bundle) {
+        const root = new THREE.Group();
+        const key: SpriteKey = sub.id.includes('frost') ? 'proj_weapon_shuriken' : 'proj_weapon_ofuda';
+        const mat = new THREE.MeshBasicMaterial({
+          map: this.sprites.getTexture(key),
+          transparent: true,
+          alphaTest: 0.25,
+          depthWrite: true,
+          side: THREE.DoubleSide,
+        });
+        this.sprites.bindMaterial(key, mat);
+        const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+        mesh.scale.setScalar(0.75);
+        root.add(mesh);
+        this.scene.add(root);
+        bundle = { root, mesh, mat };
+        this.subweaponMeshes.set(sub.id, bundle);
       }
-      mesh.position.set(sub.x, sub.y, sub.z);
-      mesh.rotation.y = snap.time * 2.2;
+      bundle.root.position.set(sub.x, sub.y, sub.z);
+      bundle.mesh.rotation.z = Math.sin(snap.time * 3.5) * 0.12;
     }
 
     const activeSumIds = new Set(snap.summons.map((s) => s.id));
-    for (const [id, mesh] of this.summonMeshes.entries()) {
+    for (const [id, bundle] of this.summonMeshes.entries()) {
       if (!activeSumIds.has(id)) {
-        this.scene.remove(mesh);
+        this.scene.remove(bundle.root);
+        bundle.mat.dispose();
         this.summonMeshes.delete(id);
       }
     }
     for (const sum of snap.summons) {
-      let mesh = this.summonMeshes.get(sum.id);
-      if (!mesh) {
-        mesh = buildEquipmentModel(sum.id);
-        mesh.scale.setScalar(0.58);
-        this.summonMeshes.set(sum.id, mesh);
-        this.scene.add(mesh);
+      let bundle = this.summonMeshes.get(sum.id);
+      if (!bundle) {
+        const root = new THREE.Group();
+        const key: SpriteKey =
+          sum.id === 'summon_mech_dog'
+            ? 'summon_shikigami'
+            : sum.id === 'summon_falcon_gunship'
+              ? 'summon_kitsune'
+              : sum.id === 'summon_titan_mech'
+                ? 'summon_tengu'
+                : sum.id === 'summon_frost_guard'
+                  ? 'summon_cannon_turret'
+                  : 'summon_guardian_dragon';
+        const shadow = new THREE.Mesh(
+          this.spritePlaneGeo,
+          new THREE.MeshBasicMaterial({
+            map: this.sprites.getGroundShadowTexture(),
+            transparent: true,
+            depthWrite: false,
+          })
+        );
+        shadow.rotation.x = -Math.PI / 2;
+        shadow.position.set(0, 0.03, 0);
+        shadow.scale.set(1.15, 0.78, 1);
+        const mat = new THREE.MeshBasicMaterial({
+          map: this.sprites.getTexture(key),
+          transparent: true,
+          alphaTest: 0.3,
+          depthWrite: true,
+          side: THREE.DoubleSide,
+          color: '#ececec',
+        });
+        this.sprites.bindMaterial(key, mat);
+        const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+        mesh.rotation.x = -0.25;
+        mesh.position.set(0, 0.78, 0);
+        root.add(shadow, mesh);
+        this.scene.add(root);
+        bundle = { root, mesh, mat, key };
+        this.summonMeshes.set(sum.id, bundle);
       }
-      mesh.position.set(sum.x, sum.y + Math.sin(snap.time * 3.5) * 0.12, sum.z);
+      const tex = this.sprites.getTexture(bundle.key);
+      if (bundle.mat.map !== tex) {
+        bundle.mat.map = tex;
+        bundle.mat.needsUpdate = true;
+      }
+      const aspect = this.sprites.getAspect(bundle.key);
+      const sz = 1.38;
+      bundle.mesh.scale.set(sz * aspect, sz, 1);
+      const hoverY = Math.sin(snap.time * 4.2) * 0.14;
+      bundle.root.position.set(sum.x, sum.y + hoverY, sum.z);
     }
   }
 
@@ -2017,21 +2181,23 @@ export class BattleRenderer {
       bundle.group.position.set(g.x + shakeX, 0, g.z);
 
       const frameColor =
-        g.visualType === 'mystery'
-          ? snap.time % 0.5 < 0.25
-            ? '#c084fc'
-            : '#facc15'
-          : g.visualType === 'skill'
-            ? '#e879f9'
-            : g.visualType === 'jackpot'
-              ? '#facc15'
-              : g.visualType === 'red'
-                ? '#dc2626'
-                : g.visualType === 'green' || g.visualType === 'subweapon'
-                  ? '#10b981'
-                  : g.visualType === 'summon'
-                    ? '#f97316'
-                    : '#0284c7';
+        g.visualType === 'purple'
+          ? '#a855f7'
+          : g.visualType === 'gold' || g.visualType === 'jackpot'
+            ? '#facc15'
+            : g.visualType === 'mystery'
+              ? snap.time % 0.5 < 0.25
+                ? '#c084fc'
+                : '#facc15'
+              : g.visualType === 'skill'
+                ? '#e879f9'
+                : g.visualType === 'red'
+                  ? '#dc2626'
+                  : g.visualType === 'green' || g.visualType === 'subweapon'
+                    ? '#10b981'
+                    : g.visualType === 'summon'
+                      ? '#f97316'
+                      : '#0284c7';
 
       if (g.hitFlash > 0.2) {
         bundle.frameMat.color.set('#fde047');
@@ -2261,23 +2427,38 @@ export class BattleRenderer {
         group.add(ring);
 
         if (node.kind === 'chest') {
-          const box = new THREE.Mesh(
-            new THREE.BoxGeometry(1.3, 0.95, 0.95),
-            new THREE.MeshStandardMaterial({
-              color: '#facc15',
-              emissive: '#f59e0b',
-              emissiveIntensity: 0.65,
-              metalness: 0.6,
-            })
-          );
-          box.position.y = 0.6;
-          group.add(box);
+          const chestMat = new THREE.MeshBasicMaterial({
+            map: this.sprites.getTexture('obj_treasure_chest'),
+            transparent: true,
+            alphaTest: 0.3,
+            depthWrite: true,
+            side: THREE.DoubleSide,
+            color: '#ffffff',
+          });
+          this.sprites.bindMaterial('obj_treasure_chest', chestMat);
+          const chestSprite = new THREE.Mesh(this.spritePlaneGeo, chestMat);
+          const aspect = this.sprites.getAspect('obj_treasure_chest');
+          chestSprite.position.set(0, 0.9, 0);
+          chestSprite.scale.set(1.65 * aspect, 1.65, 1);
+          chestSprite.rotation.x = -0.2;
+
+          // 天からの黄金光柱（視認性抜群の薄い縦帯）
+          const beamMat = new THREE.MeshBasicMaterial({
+            color: '#fde047',
+            transparent: true,
+            opacity: 0.32,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          const beamPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 8.5), beamMat);
+          beamPlane.position.y = 4.25;
+          group.add(beamPlane, chestSprite);
         }
         this.scene.add(group);
         this.encounterMeshes.set(node.id, group);
       }
-      group.position.set(node.x, 0, node.z);
-      group.rotation.y = snap.time * 1.4;
+      group.position.set(node.x, node.kind === 'chest' ? Math.sin(snap.time * 4) * 0.14 : 0, node.z);
     }
   }
 
@@ -2384,11 +2565,25 @@ export class BattleRenderer {
         ? 'enemy_spider'
         : kind === 'drone'
           ? 'enemy_archer'
-          : kind === 'tank' || kind === 'mech' || kind === 'miniboss' || kind === 'shadow'
-            ? 'enemy_elite_oni'
-            : enemyId % 2 === 0
-              ? 'enemy_oni'
-              : 'enemy_skeleton';
+          : kind === 'ninja'
+            ? 'enemy_ninja'
+            : kind === 'lantern'
+              ? 'enemy_lantern'
+              : kind === 'barricade'
+                ? 'obj_obstacle_log'
+                : kind === 'barrel'
+                  ? 'obj_powder_barrel'
+                  : kind === 'supply_box'
+                    ? 'obj_supply_box'
+                    : kind === 'golden_drone'
+                      ? 'obj_treasure_chest'
+                      : kind === 'tank' || kind === 'mech' || kind === 'miniboss'
+                        ? 'enemy_elite_oni'
+                        : kind === 'shadow'
+                          ? 'enemy_skeleton'
+                          : enemyId % 2 === 0
+                            ? 'enemy_oni'
+                            : 'enemy_skeleton';
 
     const shadowMesh = new THREE.Mesh(
       this.spritePlaneGeo,
@@ -2546,18 +2741,19 @@ export class BattleRenderer {
       shadowMesh.scale.set(6.4, 3.8, 1);
       root.add(shadowMesh);
 
+      const bossSpriteKey: SpriteKey =
+        snap.boss.id === 'molten_dread'
+          ? 'boss_flame_oni'
+          : snap.boss.id === 'azure_valkyrie'
+            ? 'boss_kyubi'
+            : 'boss_giant_spider';
       const spriteMat = new THREE.MeshBasicMaterial({
-        map: this.sprites.getTexture('boss_giant_spider'),
+        map: this.sprites.getTexture(bossSpriteKey),
         transparent: true,
         alphaTest: 0.35,
         depthWrite: true,
         side: THREE.DoubleSide,
-        color:
-          snap.boss.id === 'molten_dread'
-            ? '#ffd0b0'
-            : snap.boss.id === 'azure_valkyrie'
-              ? '#c0ecff'
-              : '#ececec',
+        color: '#ececec',
       });
       const spriteMesh = new THREE.Mesh(this.spritePlaneGeo, spriteMat);
       spriteMesh.rotation.x = -0.22;
@@ -2587,13 +2783,19 @@ export class BattleRenderer {
     }
 
     bundle.root.visible = true;
-    const bossTex = this.sprites.getTexture('boss_giant_spider');
+    const bossSpriteKey: SpriteKey =
+      snap.boss.id === 'molten_dread'
+        ? 'boss_flame_oni'
+        : snap.boss.id === 'azure_valkyrie'
+          ? 'boss_kyubi'
+          : 'boss_giant_spider';
+    const bossTex = this.sprites.getTexture(bossSpriteKey);
     if (bundle.spriteMat.map !== bossTex) {
       bundle.spriteMat.map = bossTex;
       bundle.spriteMat.needsUpdate = true;
     }
     const bossH = 5.4;
-    const bossAspect = this.sprites.getAspect('boss_giant_spider');
+    const bossAspect = this.sprites.getAspect(bossSpriteKey);
     const isDying = snap.boss.dyingProgress !== undefined;
     const hoverY = Math.sin(snap.time * 2.2) * 0.18;
     const chargeShake =
@@ -2607,12 +2809,7 @@ export class BattleRenderer {
 
     const hitFlashing = snap.boss.hitFlash > 0.45;
     const charging = snap.boss.attackCharge > 0.12;
-    const baseTint =
-      snap.boss.id === 'molten_dread'
-        ? '#ffd0b0'
-        : snap.boss.id === 'azure_valkyrie'
-          ? '#c0ecff'
-          : '#ececec';
+    const baseTint = '#ececec';
     bundle.spriteMat.color.set(
       hitFlashing ? '#ffcaa0' : charging ? '#ff8e70' : baseTint
     );
@@ -2752,6 +2949,39 @@ export class BattleRenderer {
         p.size = 0.75 + Math.random() * 0.85;
         spawned++;
         if (spawned >= targetCount) break;
+      }
+    }
+
+    // 参ノ陣：桜吹雪 / 弐ノ陣：火の粉 環境パーティクル
+    if (snap.sakuraActive && Math.random() < Math.min(0.55, dt * 24) * density) {
+      const slot = this.particles.find((p) => !p.active);
+      if (slot) {
+        slot.active = true;
+        slot.life = 0;
+        slot.maxLife = 1.6;
+        slot.x = (Math.random() - 0.5) * 14;
+        slot.y = 5.5 + Math.random() * 3.5;
+        slot.z = -18 + Math.random() * 20;
+        slot.vx = -1.6 + Math.random() * 3.2;
+        slot.vy = 14.5; // -18*dt の重力相殺用上向き初期速度でゆっくり舞う
+        slot.vz = 5.5;
+        slot.color.set(Math.random() < 0.6 ? '#fbcfe8' : '#f9a8d4');
+        slot.size = 0.62;
+      }
+    } else if (snap.emberActive && Math.random() < Math.min(0.45, dt * 18) * density) {
+      const slot = this.particles.find((p) => !p.active);
+      if (slot) {
+        slot.active = true;
+        slot.life = 0;
+        slot.maxLife = 0.85;
+        slot.x = (Math.random() - 0.5) * 14;
+        slot.y = 0.4 + Math.random() * 1.4;
+        slot.z = -24 + Math.random() * 26;
+        slot.vx = (Math.random() - 0.5) * 1.8;
+        slot.vy = 11.5;
+        slot.vz = 3.0;
+        slot.color.set(Math.random() < 0.5 ? '#fb923c' : '#fde047');
+        slot.size = 0.48;
       }
     }
 

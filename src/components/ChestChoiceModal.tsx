@@ -38,7 +38,7 @@ export function ChestChoiceModal() {
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>
-              引き直し (★{rerollCost} / 所持 ★{points})
+              引き直し ({rerollCost}両 / 所持 {points}両)
             </span>
           </button>
         </div>

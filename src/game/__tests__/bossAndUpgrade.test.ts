@@ -50,8 +50,8 @@ describe('BossSystem & UpgradeSystem', () => {
     const rng = new SeededRandom(55);
 
     const boss = bossSys.spawnBoss(0, 1);
-    expect(boss.maxHp).toBe(16500);
-    expect(boss.parts[0].maxHp).toBe(3800);
+    expect(boss.maxHp).toBe(17500);
+    expect(boss.parts[0].maxHp).toBe(4000);
 
     // コア生存中は本体ダメージ85%カット（0.15倍）
     const hpBefore = boss.hp;

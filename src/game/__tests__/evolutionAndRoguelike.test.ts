@@ -80,7 +80,7 @@ describe('Captain Evolution, Rogue Skills & Random Events', () => {
     const sk = gates.createRogueSkillGate(2.35, -5, 1, rng, 'orbital_laser');
     gates.gates.push(mys, sk);
 
-    expect(gates.formatGateLabel(mys).main).toBe('?');
+    expect(gates.formatGateLabel(mys).main).toBe('？');
     expect(gates.formatGateLabel(sk).top).toBe('奥義鳥居');
 
     const mysPass = gates.advanceAndCheckPass(20, 0.5, -2.35, {

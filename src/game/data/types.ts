@@ -1,3 +1,55 @@
+export type SengokuWeaponId =
+  | 'weapon_katana_soyo'
+  | 'weapon_matchlock'
+  | 'weapon_hama_bow'
+  | 'weapon_fuma_shuriken'
+  | 'weapon_onibi_cannon'
+  | 'weapon_naginata'
+  | 'weapon_raijin_blade'
+  | 'weapon_kusarigama'
+  | 'weapon_onibi_pool'
+  | 'weapon_ofuda';
+
+export interface EquippedSengokuWeapon {
+  id: SengokuWeaponId;
+  level: number;
+  awakened: boolean;
+}
+
+export type DemonContractId =
+  | 'blood_festival'
+  | 'golden_temptation'
+  | 'last_stand'
+  | 'one_vs_thousand';
+
+export type YokaiFactionId =
+  | 'oni_assault'
+  | 'tsuchigumo_nest'
+  | 'archer_ninja'
+  | 'hyakki_lantern';
+
+export type RouletteTier = 1 | 3 | 5;
+
+export interface RouletteRewardItem {
+  id: string;
+  kind: 'weapon_new' | 'weapon_level' | 'weapon_awaken' | 'summon' | 'koban_bonus';
+  weaponId?: SengokuWeaponId;
+  equipmentId?: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  accentColor: string;
+  levelAfter?: number;
+  kobanAmount?: number;
+  iconKey: string;
+}
+
+export interface RouletteSession {
+  tier: RouletteTier;
+  rewards: RouletteRewardItem[];
+  fullHeal: boolean;
+}
+
 export type RogueSkillId =
   | 'chain_lightning'
   | 'homing_missiles'
@@ -277,11 +329,19 @@ export interface FieldGuideEntry {
 }
 
 export interface BaseUpgradeLevels {
-  startBullets: number; // 0..2
-  captainHp: number; // 0..3
-  baseDamage: number; // 0..3
-  startArmor: number; // 0..2
-  supportCharge: number; // 0..3
+  baseDamage: number; // 1. 腕力 0..5
+  captainHp: number; // 2. 生命 0..5
+  startArmor: number; // 3. 大鎧 0..4
+  fireRate: number; // 4. 早駆け 0..5
+  moveSpeed: number; // 5. 神速 0..4
+  critRate: number; // 6. 会心 0..5
+  startSoldiers: number; // 7. 初期足軽 0..4
+  startBullets: number; // 8. 初期弾数 0..3
+  supportCharge: number; // 9. 必殺充填 0..4
+  kobanGain: number; // 10. 小判増量 0..5
+  kobanMagnet: number; // 11. 小判吸引 0..4
+  chestLuck: number; // 12. 千両箱運 0..4
+  phoenixTalisman: number; // 13. 不死鳥の護符 0..3
 }
 
 export interface GatefrontSaveData {
@@ -299,6 +359,8 @@ export interface GatefrontSaveData {
     };
   };
   baseUpgrades: BaseUpgradeLevels;
+  unlockedWeapons: SengokuWeaponId[];
+  selectedStartWeapon: SengokuWeaponId;
   records: {
     bestScore: number;
     bestDistance: number;
@@ -369,12 +431,16 @@ export interface ActiveRunSnapshot {
   nextBossDistance: number;
   rogueSkills?: Record<string, number>;
   mutatorId?: string;
+  equippedWeapons?: EquippedSengokuWeapon[];
+  kobanRun?: number;
 }
 
 export type GateVisualType =
   | 'blue'
   | 'green'
   | 'red'
+  | 'purple'
+  | 'gold'
   | 'weapon'
   | 'subweapon'
   | 'summon'
@@ -408,7 +474,9 @@ export type EnemyVisualKind =
   | 'barrel'
   | 'supply_box'
   | 'miniboss'
-  | 'shadow';
+  | 'shadow'
+  | 'ninja'
+  | 'lantern';
 
 export interface EnemySnapshotItem {
   id: number;
@@ -423,7 +491,21 @@ export interface EnemySnapshotItem {
   shielded: boolean;
 }
 
-export type BulletSpriteKind = 'shogun_gold' | 'ashigaru_arrow' | 'slash_gold';
+export type BulletSpriteKind =
+  | 'shogun_gold'
+  | 'ashigaru_arrow'
+  | 'slash_gold'
+  | 'weapon_slash'
+  | 'weapon_matchlock'
+  | 'weapon_bow'
+  | 'weapon_shuriken'
+  | 'weapon_cannon'
+  | 'weapon_naginata'
+  | 'weapon_lightning'
+  | 'weapon_kusarigama'
+  | 'weapon_firepool'
+  | 'weapon_ofuda'
+  | 'summon_orb';
 
 export interface BulletSnapshotItem {
   x: number;
@@ -436,6 +518,7 @@ export interface BulletSnapshotItem {
   widthScale?: number;
   isBeam?: boolean;
   spriteKind?: BulletSpriteKind;
+  spinAngle?: number;
 }
 
 export interface HazardSnapshotItem {
@@ -606,6 +689,27 @@ export interface FrameSnapshot {
   lightningArcs: LightningArcEvent[];
   homingMissiles: HomingMissileSnapshot[];
   orbitalLasers: OrbitalLaserSnapshot[];
+  orbitBlades?: Array<{
+    x: number;
+    y: number;
+    z: number;
+    angle: number;
+    scale: number;
+    awakened: boolean;
+  }>;
+  firePools?: Array<{
+    x: number;
+    z: number;
+    radius: number;
+    intensity: number;
+  }>;
+  lightningStrikes?: Array<{
+    x: number;
+    z: number;
+    intensity: number;
+  }>;
+  sakuraActive?: boolean;
+  emberActive?: boolean;
 }
 
 export interface HudState {
@@ -696,12 +800,45 @@ export interface HudState {
     tone: 'damage' | 'cyan' | 'gold';
     intensity: number;
   } | null;
+  kobanRun: number;
+  kobanTotal: number;
+  equippedWeapons: Array<{
+    id: SengokuWeaponId;
+    name: string;
+    level: number;
+    awakened: boolean;
+    accentColor: string;
+  }>;
+  activeContracts: Array<{
+    id: DemonContractId;
+    name: string;
+    remainingSec: number | null;
+    shortDesc: string;
+  }>;
+  factionBannerToast: {
+    id: number;
+    title: string;
+    subtitle: string;
+    accentColor: string;
+  } | null;
+  synergyToast: {
+    id: number;
+    text: string;
+  } | null;
+  phoenixRevivesLeft: number;
+  critChancePct: number;
+  moveSpeedPct: number;
+  nextBossDistance: number;
+  nextBossName: string;
   runSummary: {
     score: number;
     distance: number;
     bossKills: number;
     durationSec: number;
     earnedPoints: number;
+    earnedKoban: number;
+    nextBossDistance: number;
+    nextBossName: string;
     isNewBest: boolean;
   } | null;
 }

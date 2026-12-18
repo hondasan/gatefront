@@ -8,6 +8,7 @@ import { FieldGuideModal } from './components/FieldGuideModal';
 import { GameHUD } from './components/GameHUD';
 import { GameOverModal } from './components/GameOverModal';
 import { PauseModal } from './components/PauseModal';
+import { SenryobakoRouletteModal } from './components/SenryobakoRouletteModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import type { QualityPreset } from './game/data/types';
@@ -21,6 +22,7 @@ export function App() {
 
   const screenMode = useGameStore((s) => s.hud.screenMode);
   const activeModal = useGameStore((s) => s.activeModal);
+  const rouletteSession = useGameStore((s) => s.rouletteSession);
   const quality = useGameStore((s) => s.save.profile.settings.quality);
 
   useEffect(() => {
@@ -72,7 +74,7 @@ export function App() {
 
         {/* 戦闘中ステートモーダル */}
         {screenMode === 'paused' && <PauseModal />}
-        {screenMode === 'chest' && <ChestChoiceModal />}
+        {screenMode === 'chest' && (rouletteSession ? <SenryobakoRouletteModal /> : <ChestChoiceModal />)}
         {screenMode === 'gameover' && <GameOverModal />}
 
         {/* 共有モーダル */}

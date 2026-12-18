@@ -38,8 +38,8 @@ export function FieldGuideModal() {
         <div className="flex items-center justify-between border-b border-sky-400/25 px-5 py-3.5">
           <div>
             <h2 className="text-lg font-black text-white">遊び方ガイド（01〜27）</h2>
-            <p className="text-xs text-sky-200">
-              カウントアップ式ゲート・左右防衛・ジャスト回避・自動シナジー・ボス攻略の詳細解説
+            <p className="text-xs text-amber-200/85">
+              四色鳥居・左右陣防衛・見切り回避・千両箱抽選・大妖怪攻略の詳細解説
             </p>
           </div>
           <button

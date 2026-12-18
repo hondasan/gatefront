@@ -2,23 +2,23 @@ import type { EquipmentCategory, EquipmentDef } from './types';
 
 export const EQUIPMENT_CATEGORY_LABELS: Record<EquipmentCategory, string> = {
   primary: '主武器',
-  soldier: '兵士',
-  bullet: '弾種',
-  subweapon: '副武器',
-  armor: 'アーマー',
-  summon: '召喚ユニット',
+  soldier: '足軽隊',
+  bullet: '霊弾術',
+  subweapon: '忍具・副武',
+  armor: '大鎧',
+  summon: '式神召喚',
 };
 
 export const EQUIPMENT_LIST: EquipmentDef[] = [
-  // ==================== 主武器 (9種) ====================
+  // ==================== 主武器 (15種) ====================
   {
     id: 'primary_blue_falcon',
     category: 'primary',
-    name: 'ブルーホークライフル',
-    shortDesc: '標準バランス型ライフル',
+    name: '名刀・蒼鷹',
+    shortDesc: '均衡に優れた初期名刀',
     detailDesc:
-      '初期装備の標準アサルトライフル。安定した連射と高い弾速を誇り、あらゆる弾種・シナジーと素直に噛み合う。',
-    roleTag: '初期標準銃',
+      '初期装備の名刀。安定した太刀波と高い弾速を誇り、あらゆる霊弾術・連携陣と素直に噛み合う。',
+    roleTag: '初期名刀',
     accentColor: '#38bdf8',
     secondaryColor: '#facc15',
     modelShape: 'rifle',
@@ -38,10 +38,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_prism_shotgun',
     category: 'primary',
-    name: 'プリズムショットガン',
+    name: '火縄散弾筒',
     shortDesc: '扇状に拡散する近〜中距離掃射',
     detailDesc:
-      '1トリガーで複数の光弾を扇状に同時発射する。横幅が広く、密集ウェーブや赤ゲートの連続ヒットに強い。',
+      '一撃で複数の霊弾を扇状に同時発射する。横幅が広く、密集妖怪や深紅鳥居の連続ヒットに強い。',
     roleTag: '扇状拡散',
     accentColor: '#f59e0b',
     secondaryColor: '#fef08a',
@@ -49,7 +49,7 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     metrics: [
       { label: '射速', value: 48 },
       { label: '単発威力', value: 66 },
-      { label: '1トリガー弾数', value: 92 },
+      { label: '同時弾数', value: 92 },
     ],
     combatParams: {
       fireRateMul: 0.78,
@@ -62,10 +62,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_hive_gatling',
     category: 'primary',
-    name: 'ハイヴガトリング',
-    shortDesc: '圧倒的連射速度の回転機関砲',
+    name: '蜂群連弓',
+    shortDesc: '圧倒的連射速度の連発矢倉',
     detailDesc:
-      '6連銃身による超高連射で弾幕を形成する。赤ゲートカウントアップの加速とコンボ維持に極めて優れる。',
+      '息をつかせぬ連続射撃で光の矢幕を張る。深紅鳥居の浄化加速と連撃維持に極めて優れる。',
     roleTag: '超高連射',
     accentColor: '#eab308',
     secondaryColor: '#334155',
@@ -73,7 +73,7 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     metrics: [
       { label: '射速', value: 98 },
       { label: '単発威力', value: 38 },
-      { label: '1トリガー弾数', value: 62 },
+      { label: '同時弾数', value: 62 },
     ],
     combatParams: {
       fireRateMul: 1.65,
@@ -86,10 +86,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_star_rail',
     category: 'primary',
-    name: 'スターピアサー・レールガン',
-    shortDesc: '縦列の敵を一気に撃ち抜く直線貫通',
+    name: '貫通鉄砲・雷光',
+    shortDesc: '縦列の妖怪を一気に撃ち抜く直線貫通',
     detailDesc:
-      '高圧電磁加速により敵を貫通する超高速弾を放つ。縦に並んだ隊列やボスのシールドコア越しに大ダメージを与える。',
+      '重火薬により妖怪の列を貫通する超高速弾を放つ。縦並びの隊列や大妖怪の結界越しに大打撃を与える。',
     roleTag: '直線貫通',
     accentColor: '#22d3ee',
     secondaryColor: '#0f172a',
@@ -97,7 +97,7 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     metrics: [
       { label: '射速', value: 42 },
       { label: '単発威力', value: 96 },
-      { label: '1トリガー弾数', value: 35 },
+      { label: '同時弾数', value: 35 },
     ],
     combatParams: {
       fireRateMul: 0.72,
@@ -111,18 +111,18 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_thunder_arc',
     category: 'primary',
-    name: 'サンダーアークガン',
-    shortDesc: '命中時に周囲の敵へ電撃連鎖',
+    name: '紫電弧太刀',
+    shortDesc: '命中時に周囲の妖怪へ稲妻連鎖',
     detailDesc:
-      '高圧プラズマアークを発射し、着弾点から付近の敵へ連鎖放電を発生させる対集団特化兵器。',
-    roleTag: '連鎖電撃',
+      '雷気を帯びた太刀波を発射し、着弾点から付近の妖怪へ連鎖電撃を発生させる対集団特化武器。',
+    roleTag: '連鎖雷撃',
     accentColor: '#818cf8',
     secondaryColor: '#38bdf8',
     modelShape: 'arcgun',
     metrics: [
       { label: '射速', value: 68 },
       { label: '単発威力', value: 64 },
-      { label: '1トリガー弾数', value: 52 },
+      { label: '同時弾数', value: 52 },
     ],
     combatParams: {
       fireRateMul: 1.05,
@@ -135,10 +135,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_meteor_cannon',
     category: 'primary',
-    name: 'メテオキャノン',
-    shortDesc: '着弾時に広範囲爆風を起こす重砲',
+    name: '隕石大筒',
+    shortDesc: '着弾時に広範囲爆風を起こす大筒',
     detailDesc:
-      '連射速度は控えめだが、着弾地点で高威力の爆発を起こし、密集した敵ウェーブをまとめて粉砕する。',
+      '連射は控えめだが、着弾地点で紅蓮の大爆発を起こし、密集した妖怪群をまとめて粉砕する。',
     roleTag: '範囲爆発',
     accentColor: '#ef4444',
     secondaryColor: '#fb923c',
@@ -146,7 +146,7 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     metrics: [
       { label: '射速', value: 36 },
       { label: '単発威力', value: 98 },
-      { label: '1トリガー弾数', value: 30 },
+      { label: '同時弾数', value: 30 },
     ],
     combatParams: {
       fireRateMul: 0.62,
@@ -159,18 +159,18 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_prism_twin',
     category: 'primary',
-    name: 'プリズム双銃',
-    shortDesc: '左右同時射撃の二挺光線銃',
+    name: '二丁種子島',
+    shortDesc: '左右同時射撃の二挺火縄銃',
     detailDesc:
-      '両腕から平行に2発の高精度光弾を同時発射。弾丸増加効果との相乗で圧倒的な横面制圧力を発揮する。',
-    roleTag: '左右2連射',
+      '両腕から平行に二発の黄金弾を同時発射。弾数増加との相乗で圧倒的な横面制圧力を発揮する。',
+    roleTag: '左右二連射',
     accentColor: '#c084fc',
     secondaryColor: '#38bdf8',
     modelShape: 'twin',
     metrics: [
       { label: '射速', value: 82 },
       { label: '単発威力', value: 54 },
-      { label: '1トリガー弾数', value: 78 },
+      { label: '同時弾数', value: 78 },
     ],
     combatParams: {
       fireRateMul: 1.25,
@@ -182,18 +182,18 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_star_pulse',
     category: 'primary',
-    name: 'ノヴァパルス',
-    shortDesc: '敵を自動追尾するバースト弾',
+    name: '破魔追尾弓',
+    shortDesc: '妖怪を自動追尾する連射光矢',
     detailDesc:
-      '簡易追尾ロジックを備えたパルス弾を連続発射。左右の防衛レーンに流れた小型ドローンを逃さず撃ち落とす。',
-    roleTag: '追尾バースト',
+      '簡易追尾の呪文を備えた光矢を連続発射。左右へ流れる妖弓兵や影忍びを逃さず撃ち落とす。',
+    roleTag: '追尾連矢',
     accentColor: '#34d399',
     secondaryColor: '#22d3ee',
     modelShape: 'pulse',
     metrics: [
       { label: '射速', value: 74 },
       { label: '単発威力', value: 60 },
-      { label: '1トリガー弾数', value: 68 },
+      { label: '同時弾数', value: 68 },
     ],
     combatParams: {
       fireRateMul: 1.15,
@@ -207,18 +207,18 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_glacier_beam',
     category: 'primary',
-    name: 'グレイシャービーム',
-    shortDesc: '冷気を帯びた連続照射レーザー',
+    name: '氷結霊光矢',
+    shortDesc: '冷気を帯びた連続貫通光線',
     detailDesc:
-      '絶対零度エネルギーを直線照射し、接触した敵を貫通しつつ移動速度を低下させる高射程ビーム砲。',
-    roleTag: '持続照射ビーム',
+      '極寒の霊力を直線照射し、接触した妖怪を貫通しつつ進軍速度を鈍らせる長射程武器。',
+    roleTag: '貫通冷光',
     accentColor: '#67e8f9',
     secondaryColor: '#e0f2fe',
     modelShape: 'beam',
     metrics: [
       { label: '射速', value: 88 },
       { label: '単発威力', value: 76 },
-      { label: '1トリガー弾数', value: 40 },
+      { label: '同時弾数', value: 40 },
     ],
     combatParams: {
       fireRateMul: 1.35,
@@ -233,11 +233,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_boomerang_blade',
     category: 'primary',
-    name: 'プラズマブーメラン砲',
-    shortDesc: '敵を貫通して手前へ戻る往復ブレード弾',
+    name: '鎖鎌・黒燕',
+    shortDesc: '妖怪を貫通して手元へ戻る往復鎌',
     detailDesc:
-      '射程端まで敵を貫通したあと手前へ折り返す回転光刃を放つ。往路と復路で二重にダメージを与えられる。',
-    roleTag: '貫通往復ブレード',
+      '射程端まで妖怪を貫通したあと手元へ折り返す回転鎌刃を放つ。往路と復路で二重打撃を与える。',
+    roleTag: '貫通往復刃',
     accentColor: '#10b981',
     secondaryColor: '#a7f3d0',
     modelShape: 'boomerang',
@@ -260,11 +260,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_homing_missile',
     category: 'primary',
-    name: 'マイクロミサイルポッド',
-    shortDesc: '3連発の強追尾・着弾爆風ミサイル',
+    name: '三連追尾火矢',
+    shortDesc: '三連発の強追尾・着弾爆風火矢',
     detailDesc:
-      '3発の小型誘導ミサイルを同時発射し、近くの敵へ急角度で追尾して周囲を巻き込む爆風を発生させる。',
-    roleTag: '3連強追尾爆風',
+      '三発の追尾火矢を同時発射し、近くの妖怪へ急角度で追尾して周囲を巻き込む爆風を起こす。',
+    roleTag: '三連追尾爆風',
     accentColor: '#fb7185',
     secondaryColor: '#fde047',
     modelShape: 'missile',
@@ -285,11 +285,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_sonic_wave',
     category: 'primary',
-    name: 'ソニックショック砲',
-    shortDesc: '横幅の広い衝撃波で密集隊列を薙ぎ払う',
+    name: '疾風衝撃太刀',
+    shortDesc: '横幅の広い衝撃斬撃で密集隊列を薙ぐ',
     detailDesc:
-      '広い横幅を持つ超音速衝撃波を撃ち出し、横並びの雑魚敵やクモ群を貫通・減速させながら一掃する。',
-    roleTag: '広幅貫通衝撃波',
+      '広い横幅を持つ烈風斬撃波を撃ち出し、横並びの赤鬼や土蜘蛛を貫通・減速させながら一掃する。',
+    roleTag: '広幅貫通斬',
     accentColor: '#38bdf8',
     secondaryColor: '#0284c7',
     modelShape: 'wave',
@@ -311,11 +311,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_hyper_sniper',
     category: 'primary',
-    name: 'ハイパースナイパー砲',
-    shortDesc: '超高会心・長射程・重装甲貫通の一撃',
+    name: '遠当て大筒',
+    shortDesc: '超高会心・長射程・重鎧貫通の一撃',
     detailDesc:
-      '超長距離狙撃に特化した電磁ライフル。クリティカル率+32%と高倍率貫通でボス部位や大型メカを撃ち抜く。',
-    roleTag: '高会心長射程貫通',
+      '長距離狙撃に特化した精密大筒。会心率+32%と高倍率貫通で大妖怪の結界や大鬼武者を撃ち抜く。',
+    roleTag: '高会心貫通弾',
     accentColor: '#facc15',
     secondaryColor: '#1e293b',
     modelShape: 'sniper',
@@ -337,11 +337,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_plasma_flamer',
     category: 'primary',
-    name: 'インフェルノ放射器',
-    shortDesc: '超高連射のプラズマ火炎で連続燃焼',
+    name: '業火竜吐き',
+    shortDesc: '超高連射の鬼火炎で連続燃焼',
     detailDesc:
-      '至近〜中距離へ高熱プラズマ粒子を秒間超連射で浴びせ、命中した敵すべてに強力な燃焼ダメージを与える。',
-    roleTag: '超連射火炎DoT',
+      '至近〜中距離へ紅蓮の鬼火を連続放射し、触れた妖怪すべてに継続燃焼ダメージを与える。',
+    roleTag: '超連射火炎',
     accentColor: '#f97316',
     secondaryColor: '#dc2626',
     modelShape: 'flamer',
@@ -362,11 +362,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'primary_helix_laser',
     category: 'primary',
-    name: 'ヘリックス・ツインレーザー',
-    shortDesc: '螺旋軌道を描いて進む2条貫通レーザー',
+    name: '螺旋陰陽波',
+    shortDesc: '螺旋軌道を描いて進む二条貫通霊波',
     detailDesc:
-      '互いに交差するサイン波状の螺旋レーザーを2本同時発射。広範囲をカバーしながら敵を貫通する。',
-    roleTag: '螺旋2条レーザー',
+      '互いに交差する螺旋霊波を二本同時発射。広い範囲を覆いながら妖怪を貫通する。',
+    roleTag: '螺旋二条波',
     accentColor: '#e879f9',
     secondaryColor: '#22d3ee',
     modelShape: 'helix',
@@ -385,15 +385,15 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     },
   },
 
-  // ==================== 兵士 (5種) ====================
+  // ==================== 足軽隊 (5種) ====================
   {
     id: 'soldier_assault',
     category: 'soldier',
-    name: 'アサルト兵',
-    shortDesc: 'バランスの良い標準前衛歩兵',
+    name: '陣笠足軽隊',
+    shortDesc: '均衡の良い標準足軽部隊',
     detailDesc:
-      '隊長に追従し自動射撃を行う基本部隊。12人編成ごとにランクアップし斉射弾幕が強化される。',
-    roleTag: '標準火力',
+      '将軍に追従し水色の霊矢を放つ基本部隊。12人編成ごとに赤備え精鋭侍へと昇格する。',
+    roleTag: '標準霊矢隊',
     accentColor: '#3b82f6',
     secondaryColor: '#facc15',
     modelShape: 'soldier_std',
@@ -410,10 +410,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'soldier_falcon',
     category: 'soldier',
-    name: 'ファルコンスナイパー',
-    shortDesc: '高連射・長射程の狙撃部隊',
+    name: '長弓足軽隊',
+    shortDesc: '高連射・長射程の弓兵部隊',
     detailDesc:
-      '遠方の敵や赤ゲートをいち早く捉える長射程型歩兵。遠距離から防衛レーンの敵を削るのに適する。',
+      '遠方の妖怪や深紅鳥居をいち早く捉える長射程型足軽。遠距離から左右陣の敵を削るのに適する。',
     roleTag: '高連射・長射程',
     accentColor: '#06b6d4',
     secondaryColor: '#e2e8f0',
@@ -432,11 +432,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'soldier_medic',
     category: 'soldier',
-    name: 'メディック隊',
-    shortDesc: '一定時間ごとにHPと装甲を回復',
+    name: '薬師従軍班',
+    shortDesc: '一定時間ごとに体力と装甲を回復',
     detailDesc:
-      '前線維持に特化した衛生工兵。戦闘中、定期的に隊長のHPを回復し、高ランク時は装甲補充も行う。',
-    roleTag: '定期HP・装甲回復',
+      '前線維持に特化した薬師隊。戦闘中、定期的に将軍の体力を癒やし、高練度時は装甲修復も行う。',
+    roleTag: '定期体力回復',
     accentColor: '#10b981',
     secondaryColor: '#ffffff',
     modelShape: 'soldier_medic',
@@ -454,11 +454,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'soldier_mechanic',
     category: 'soldier',
-    name: 'メカニック班',
-    shortDesc: '副武器と召喚ユニットの攻撃力を底上げ',
+    name: '絡繰工兵班',
+    shortDesc: '忍具と式神の攻撃力を底上げ',
     detailDesc:
-      '戦場整備班。部隊に組み込むことで味方の副武器・召喚ユニットの回転率と与ダメージが大幅に上昇する。',
-    roleTag: '召喚・副武器強化',
+      '戦場絡繰班。部隊に加えることで忍具・式神の回転率と与ダメージが大きく向上する。',
+    roleTag: '式神・忍具強化',
     accentColor: '#f59e0b',
     secondaryColor: '#475569',
     modelShape: 'soldier_tech',
@@ -475,11 +475,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'soldier_heavy',
     category: 'soldier',
-    name: 'ヘビーガード隊',
-    shortDesc: '部隊の被ダメージを抑える重装兵',
+    name: '大盾重装侍',
+    shortDesc: '部隊の被ダメージを抑える重装侍',
     detailDesc:
-      '重装甲シールドを携帯する精鋭衛隊。高い単発火力に加え、前衛防護により隊長の被ダメージを軽減する。',
-    roleTag: '高耐久・前衛防護',
+      '大盾を携帯する精鋭侍衆。高い火力に加え、前衛防護により将軍の被ダメージを軽減する。',
+    roleTag: '高耐久・前衛盾',
     accentColor: '#6366f1',
     secondaryColor: '#cbd5e1',
     modelShape: 'soldier_heavy',
@@ -495,22 +495,22 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     },
   },
 
-  // ==================== 弾種 (6種) ====================
+  // ==================== 霊弾術 (6種) ====================
   {
     id: 'bullet_molten',
     category: 'bullet',
-    name: 'マグマ弾',
-    shortDesc: '命中した敵に燃焼継続ダメージ',
+    name: '業火霊弾',
+    shortDesc: '命中した妖怪に燃焼継続ダメージ',
     detailDesc:
-      '高温サーマイト弾頭。命中した敵とボスを炎上させ、数秒間にわたり継続的な燃焼ダメージを与える。',
-    roleTag: '燃焼DoT',
+      '灼熱の業火を宿した霊弾。命中した妖怪と大妖怪を炎上させ、数秒間にわたり燃焼ダメージを与える。',
+    roleTag: '燃焼継続ダメ',
     accentColor: '#f97316',
     secondaryColor: '#fde047',
     modelShape: 'bullet_fire',
     metrics: [
       { label: '追加威力', value: 78 },
       { label: '制圧力', value: 55 },
-      { label: '対ボス性能', value: 84 },
+      { label: '対大妖怪', value: 84 },
     ],
     combatParams: {
       damageMul: 1.12,
@@ -520,18 +520,18 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'bullet_frost',
     category: 'bullet',
-    name: 'フロスト弾',
-    shortDesc: '敵を減速させ凍結破砕を誘発',
+    name: '氷華霊弾',
+    shortDesc: '妖怪を減速させ氷砕を誘発',
     detailDesc:
-      '極低温弾芯が敵の移動を鈍らせ、撃破時または一定蓄積で周囲へ冷気破砕ダメージを撒く。',
-    roleTag: '減速・凍結破砕',
+      '極寒の霊力が妖怪の動きを鈍らせ、着弾時に周囲へ冷気破砕ダメージを広げる。',
+    roleTag: '減速・氷砕',
     accentColor: '#38bdf8',
     secondaryColor: '#e0f2fe',
     modelShape: 'bullet_frost',
     metrics: [
       { label: '追加威力', value: 62 },
       { label: '制圧力', value: 94 },
-      { label: '対ボス性能', value: 68 },
+      { label: '対大妖怪', value: 68 },
     ],
     combatParams: {
       damageMul: 1.08,
@@ -542,18 +542,18 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'bullet_chain',
     category: 'bullet',
-    name: 'チェーン雷撃弾',
-    shortDesc: '着弾点から周囲の敵へ電撃連鎖',
+    name: '雷神連鎖弾',
+    shortDesc: '着弾点から周囲の妖怪へ電撃連鎖',
     detailDesc:
-      '帯電弾頭が命中と同時に周囲の敵へスパークを飛ばし、複数の雑魚敵をまとめて削る。',
-    roleTag: '周囲連鎖',
+      '帯電霊符が命中と同時に周囲の妖怪へ稲妻を飛ばし、複数の妖怪をまとめて削る。',
+    roleTag: '周囲連鎖雷',
     accentColor: '#818cf8',
     secondaryColor: '#a5f3fc',
     modelShape: 'bullet_chain',
     metrics: [
       { label: '追加威力', value: 72 },
       { label: '制圧力', value: 88 },
-      { label: '対ボス性能', value: 64 },
+      { label: '対大妖怪', value: 64 },
     ],
     combatParams: {
       damageMul: 1.1,
@@ -563,10 +563,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'bullet_split',
     category: 'bullet',
-    name: 'スプリット弾',
+    name: '八方分裂弾',
     shortDesc: '命中時に小型子弾へ分裂拡散',
     detailDesc:
-      'ターゲット着弾時に左右へ子弾を弾き飛ばし、周囲の敵や赤ゲートにも追加ヒットをもたらす。',
+      '目標着弾時に左右へ子弾を弾き飛ばし、周囲の妖怪や深紅鳥居にも追加ヒットをもたらす。',
     roleTag: '命中時分裂',
     accentColor: '#facc15',
     secondaryColor: '#fb7185',
@@ -574,7 +574,7 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     metrics: [
       { label: '追加威力', value: 80 },
       { label: '制圧力', value: 85 },
-      { label: '対ボス性能', value: 70 },
+      { label: '対大妖怪', value: 70 },
     ],
     combatParams: {
       damageMul: 1.1,
@@ -584,10 +584,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'bullet_phase',
     category: 'bullet',
-    name: 'フェーズ貫通弾',
-    shortDesc: '敵を貫通する高エネルギー弾',
+    name: '幽冥貫通弾',
+    shortDesc: '妖怪を貫通する高霊力弾',
     detailDesc:
-      '位相シフトした弾丸が先頭の敵を貫通し、後続の敵や防衛ライン奥のターゲットまで同時に撃ち抜く。',
+      '幽冥の気を通した弾が先頭の妖怪を貫通し、後続の敵や奥の目標まで同時に撃ち抜く。',
     roleTag: '敵貫通',
     accentColor: '#a855f7',
     secondaryColor: '#38bdf8',
@@ -595,7 +595,7 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     metrics: [
       { label: '追加威力', value: 74 },
       { label: '制圧力', value: 82 },
-      { label: '対ボス性能', value: 78 },
+      { label: '対大妖怪', value: 78 },
     ],
     combatParams: {
       damageMul: 1.14,
@@ -605,18 +605,18 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'bullet_overload',
     category: 'bullet',
-    name: 'オーバーロード弾',
-    shortDesc: '高クリティカルと過負荷爆発',
+    name: '極致会心弾',
+    shortDesc: '高会心と霊力爆発',
     detailDesc:
-      'クリティカル率と会心倍率を大幅に高め、会心発生時に小規模な過負荷爆発を起こす火力特化弾。',
-    roleTag: '高会心・過負荷',
+      '会心率と会心威力を大きく高め、会心発生時に小規模な霊力爆風を起こす一撃特化術。',
+    roleTag: '高会心・爆発',
     accentColor: '#ef4444',
     secondaryColor: '#fde047',
     modelShape: 'bullet_overload',
     metrics: [
       { label: '追加威力', value: 96 },
       { label: '制圧力', value: 65 },
-      { label: '対ボス性能', value: 95 },
+      { label: '対大妖怪', value: 95 },
     ],
     combatParams: {
       damageMul: 1.2,
@@ -625,15 +625,15 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     },
   },
 
-  // ==================== 副武器 (5種) ====================
+  // ==================== 忍具・副武 (5種) ====================
   {
     id: 'sub_twin_bits',
     category: 'subweapon',
-    name: 'ツインビット砲',
-    shortDesc: '両翼で自動追尾射撃を行う小型ビット',
+    name: '双連式神札',
+    shortDesc: '両脇で自動追尾射撃を行う式神札',
     detailDesc:
-      '隊長の左右を浮遊追従し、射程内の最寄り敵または赤いゲートを自動で狙い撃つ高汎用副武装。',
-    roleTag: '両翼自動追尾',
+      '将軍の左右を浮遊追従し、射程内の最寄り妖怪や深紅鳥居を自動で狙い撃つ汎用忍具。',
+    roleTag: '両脇追尾',
     accentColor: '#34d399',
     secondaryColor: '#0ea5e9',
     modelShape: 'sub_bits',
@@ -650,10 +650,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'sub_lava_shoulder',
     category: 'subweapon',
-    name: 'マグマショルダー砲',
-    shortDesc: '高火力の放物線迫撃爆撃',
+    name: '肩載火薬筒',
+    shortDesc: '高火力の放物線焙烙玉爆撃',
     detailDesc:
-      '肩部ユニットから高熱プラズマ弾を撃ち上げ、敵密集地帯へ広範囲の爆撃を行う。',
+      '肩部筒から灼熱焙烙玉を撃ち上げ、妖怪密集地帯へ広範囲の爆撃を行う。',
     roleTag: '高火力爆撃',
     accentColor: '#fb923c',
     secondaryColor: '#dc2626',
@@ -672,11 +672,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'sub_emp_coil',
     category: 'subweapon',
-    name: '電磁コイル',
-    shortDesc: '中距離へ電撃フィールドを放出',
+    name: '雷電陣太鼓',
+    shortDesc: '中距離へ雷鳴電撃波を放出',
     detailDesc:
-      '隊長の周囲〜前方へパルス放電を放ち、近づく敵や小型クモをまとめて感電・減速させる。',
-    roleTag: '電撃フィールド',
+      '将軍の周囲〜前方へ雷鳴波動を放ち、近づく妖怪や子蜘蛛をまとめて感電・減速させる。',
+    roleTag: '電撃波動',
     accentColor: '#6366f1',
     secondaryColor: '#38bdf8',
     modelShape: 'sub_coil',
@@ -694,11 +694,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'sub_frost_disc',
     category: 'subweapon',
-    name: 'フロストディスク',
-    shortDesc: '敵列を往復する冷気ブーメラン',
+    name: '氷輪手裏剣',
+    shortDesc: '敵列を往復する氷刃手裏剣',
     detailDesc:
-      '前方へ高速回転する氷刃ディスクを射出し、貫通往復しながら敵の足を止める。',
-    roleTag: '往復ブーメラン',
+      '前方へ高速回転する氷刃大車輪を射出し、貫通往復しながら妖怪の足を止める。',
+    roleTag: '往復手裏剣',
     accentColor: '#22d3ee',
     secondaryColor: '#f8fafc',
     modelShape: 'sub_disc',
@@ -717,11 +717,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'sub_pulse_drill',
     category: 'subweapon',
-    name: 'パルスドリル',
-    shortDesc: '高耐久敵やボスを穿つ貫通突進砲',
+    name: '破甲大錐槍',
+    shortDesc: '高耐久妖怪や大妖怪を穿つ貫通槍',
     detailDesc:
-      '最もHPの高い敵やボス部位へ高速ドリルミサイルを射出し、装甲越しに集中ダメージを与える。',
-    roleTag: '装甲貫通突進',
+      '最も体力の高い妖怪や大妖怪部位へ高速破甲槍を射出し、結界越しに集中打撃を与える。',
+    roleTag: '装甲貫通槍',
     accentColor: '#facc15',
     secondaryColor: '#475569',
     modelShape: 'sub_drill',
@@ -737,14 +737,14 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     },
   },
 
-  // ==================== 装甲 (5種) ====================
+  // ==================== 大鎧 (5種) ====================
   {
     id: 'armor_tactical',
     category: 'armor',
-    name: 'タクティカル重装甲',
-    shortDesc: '基礎被ダメージ軽減と装甲枠増加',
+    name: '黒鉄重当世具足',
+    shortDesc: '基礎被ダメージ軽減と装甲補強',
     detailDesc:
-      '複合セラミック装甲板。被弾時のダメージを軽減し、装甲貫通攻撃に対しても安定した耐久力を提供する。',
+      '重厚な黒鉄鍛造鎧。被弾時のダメージを軽減し、貫通妖撃に対しても安定した耐久力を誇る。',
     roleTag: '基礎被ダメ軽減',
     accentColor: '#64748b',
     secondaryColor: '#38bdf8',
@@ -761,10 +761,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'armor_regen',
     category: 'armor',
-    name: 'リジェネシールド',
-    shortDesc: '時間経過で装甲とHPを自動再生',
+    name: '生気回復大鎧',
+    shortDesc: '時間経過で装甲と体力を自動再生',
     detailDesc:
-      'ナノ修復ユニット内蔵装甲。一定間隔で失われた装甲を自動修復し、長期エンドレス戦線を支える。',
+      '霊薬を仕込んだ再生鎧。一定間隔で失われた装甲を自動修復し、長期戦を支える。',
     roleTag: '時間自動再生',
     accentColor: '#10b981',
     secondaryColor: '#a7f3d0',
@@ -782,11 +782,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'armor_swift',
     category: 'armor',
-    name: 'スウィフトアーマー',
-    shortDesc: '移動速度とジャスト回避猶予を拡張',
+    name: '疾風軽装胴丸',
+    shortDesc: '移動速度と見切り猶予を拡張',
     detailDesc:
-      '軽量スラスター付き外骨格。左右移動速度を高め、ジャスト回避の受付時間にも余裕を生む回避特化装甲。',
-    roleTag: '移動・回避UP',
+      '忍び仕立ての軽量胴丸。左右移動速度を高め、極限見切りの受付時間にも余裕を生む回避特化鎧。',
+    roleTag: '移動・見切りUP',
     accentColor: '#0ea5e9',
     secondaryColor: '#fde047',
     modelShape: 'armor_swift',
@@ -804,11 +804,11 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'armor_swarm',
     category: 'armor',
-    name: 'スウォームアーマー',
-    shortDesc: '被弾時にマイクロドローンで反撃',
+    name: '式神反撃羽織',
+    shortDesc: '被弾時に護法式神で自動反撃',
     detailDesc:
-      '被弾の衝撃をトリガーに迎撃マイクロドローン群を放ち、周囲の敵へ自動反撃と支援ゲージ回収を行う。',
-    roleTag: '被弾時反撃機群',
+      '被弾の衝撃を契機に護法式神群を放ち、周囲の妖怪へ自動反撃と必殺ゲージ回収を行う。',
+    roleTag: '被弾時式神反撃',
     accentColor: '#eab308',
     secondaryColor: '#1e293b',
     modelShape: 'armor_swarm',
@@ -825,10 +825,10 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'armor_reactive',
     category: 'armor',
-    name: 'リアクティブ装甲',
+    name: '火薬反撃胸当て',
     shortDesc: '被弾時に周囲へ爆風衝撃波を発生',
     detailDesc:
-      '爆発反応装甲モジュール。ダメージを受けた瞬間に前方へ強力な衝撃波を放ち、敵を押し返して殲滅する。',
+      '仕込み火薬付きの胸当て。ダメージを受けた瞬間に前方へ強力な衝撃波を放ち、敵を押し返す。',
     roleTag: '被弾時衝撃波',
     accentColor: '#f43f5e',
     secondaryColor: '#fb923c',
@@ -844,17 +844,17 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
     },
   },
 
-  // ==================== 召喚物 (6種) ====================
+  // ==================== 式神召喚 (6種・2.5Dスプライト対応) ====================
   {
     id: 'summon_mech_dog',
     category: 'summon',
-    name: 'サイバーハウンド',
-    shortDesc: '前列へ突撃して噛みつき連撃',
+    name: '紙式神・蒼鳥',
+    shortDesc: '蒼き霊力を纏う鳥型紙式神',
     detailDesc:
-      '高機動力を持つ四脚無人戦闘犬。前線へ駆け込み最前線の敵やゲート前衛へ連続突撃を行う。',
-    roleTag: '前衛突撃噛みつき',
-    accentColor: '#f97316',
-    secondaryColor: '#475569',
+      '陰陽術で折られた蒼鳥の紙式神。宙を舞いながら最前線の妖怪へ鋭い鬼火弾を放つ。',
+    roleTag: '前衛鬼火弾',
+    accentColor: '#38bdf8',
+    secondaryColor: '#0284c7',
     modelShape: 'summon_dog',
     metrics: [
       { label: '攻撃力', value: 74 },
@@ -862,94 +862,94 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
       { label: '制圧範囲', value: 58 },
     ],
     combatParams: {
-      cooldownSec: 0.9,
+      cooldownSec: 0.85,
       damageMul: 1.5,
     },
   },
   {
     id: 'summon_falcon_gunship',
     category: 'summon',
-    name: 'ファルコンガンシップ',
-    shortDesc: '上空から継続的な機銃掃射',
+    name: '炎狐・白面',
+    shortDesc: '狐火を操る白狐の式神',
     detailDesc:
-      '部隊上空を旋回する無人攻撃ヘリ。高連射の対地バルカンで左右レーンを問わず敵を掃射する。',
-    roleTag: '上空機銃掃射',
-    accentColor: '#38bdf8',
-    secondaryColor: '#1e293b',
+      '将軍の傍らに寄り添う霊狐式神。高回転の狐火連射で左右の妖弓や影忍びを焼き払う。',
+    roleTag: '狐火連続射撃',
+    accentColor: '#fb7185',
+    secondaryColor: '#fef08a',
     modelShape: 'summon_gunship',
     metrics: [
-      { label: '攻撃力', value: 70 },
+      { label: '攻撃力', value: 76 },
       { label: '手数', value: 94 },
       { label: '制圧範囲', value: 82 },
     ],
     combatParams: {
       cooldownSec: 0.45,
-      damageMul: 0.9,
+      damageMul: 0.95,
     },
   },
   {
     id: 'summon_titan_mech',
     category: 'summon',
-    name: 'タイタンメック',
-    shortDesc: '重装甲・高火力ミサイル斉射ロボ',
+    name: '小烏天狗',
+    shortDesc: '団扇で暴風砲を放つ烏天狗',
     detailDesc:
-      '隊長に随伴する二足歩行重機動メック。高威力の誘導ミサイル一斉射撃でエリートやボスを粉砕する。',
-    roleTag: '重装甲ミサイル',
+      '黒翼で飛翔する小烏天狗。葉団扇の一振りで重威力の霊弾を放ち、大鬼や大妖怪を討ち崩す。',
+    roleTag: '重火力突風弾',
     accentColor: '#dc2626',
     secondaryColor: '#facc15',
     modelShape: 'summon_titan',
     metrics: [
-      { label: '攻撃力', value: 98 },
-      { label: '手数', value: 52 },
+      { label: '攻撃力', value: 96 },
+      { label: '手数', value: 58 },
       { label: '制圧範囲', value: 86 },
     ],
     combatParams: {
-      cooldownSec: 2.0,
-      damageMul: 3.1,
+      cooldownSec: 1.85,
+      damageMul: 2.95,
       aoeRadius: 2.8,
     },
   },
   {
     id: 'summon_frost_guard',
     category: 'summon',
-    name: 'フロストガーディアン',
-    shortDesc: '減速オーラと冷気パルスを放つ守護機',
+    name: '絡繰大筒',
+    shortDesc: '浮遊する和風絡繰の援護大筒',
     detailDesc:
-      '前方で冷気フィールドを展開する重盾ドローン。敵の進軍速度を大きく下げ、防衛圧力の上昇を抑える。',
-    roleTag: '減速オーラ＋盾',
-    accentColor: '#67e8f9',
+      '金紋入りの浮遊絡繰大筒。重い霊弾で妖怪の進軍を鈍らせ、左右陣の防衛負荷を抑える。',
+    roleTag: '絡繰制圧砲',
+    accentColor: '#f59e0b',
     secondaryColor: '#334155',
     modelShape: 'summon_frost',
     metrics: [
-      { label: '攻撃力', value: 66 },
+      { label: '攻撃力', value: 74 },
       { label: '手数', value: 72 },
       { label: '制圧範囲', value: 92 },
     ],
     combatParams: {
-      cooldownSec: 1.25,
-      damageMul: 1.45,
+      cooldownSec: 1.2,
+      damageMul: 1.55,
       slowRatio: 0.4,
     },
   },
   {
     id: 'summon_flame_wyvern',
     category: 'summon',
-    name: 'フレイムワイバーン',
-    shortDesc: '炎ブレスで前方一帯を薙ぎ払う竜型機',
+    name: '守護小龍',
+    shortDesc: '紅蓮と翠玉の龍息を放つ黄金小龍',
     detailDesc:
-      '高熱プラズマブレスを扇状に薙ぎ払う自律飛行兵器。広範囲の敵を焼き払いながら燃焼ダメージを付与する。',
-    roleTag: '炎ブレス薙ぎ払い',
-    accentColor: '#fb7185',
-    secondaryColor: '#f97316',
+      '天より舞い降りた黄金の小龍。広範囲を焼き払う龍気弾を放ち、燃焼と高火力を両立する。',
+    roleTag: '龍気範囲焼却',
+    accentColor: '#facc15',
+    secondaryColor: '#10b981',
     modelShape: 'summon_wyvern',
     metrics: [
-      { label: '攻撃力', value: 90 },
-      { label: '手数', value: 68 },
+      { label: '攻撃力', value: 92 },
+      { label: '手数', value: 72 },
       { label: '制圧範囲', value: 94 },
     ],
     combatParams: {
-      cooldownSec: 1.65,
-      damageMul: 2.4,
+      cooldownSec: 1.55,
+      damageMul: 2.45,
       dotDps: 28,
       aoeRadius: 3.2,
     },
@@ -957,22 +957,22 @@ export const EQUIPMENT_LIST: EquipmentDef[] = [
   {
     id: 'summon_nebula_drones',
     category: 'summon',
-    name: 'ネビュラドローン群',
-    shortDesc: '戦場全域を焼く多連装レーザー編隊',
+    name: '星辰式神',
+    shortDesc: '戦場全域を射抜く高貴なる守護霊',
     detailDesc:
-      '複数の浮遊プリズム機による編隊攻撃。複数ターゲットを同時に精密レーザーで照射する最高峰召喚。',
-    roleTag: '広範囲レーザー群',
+      '天地陰陽の霊力を束ねる上位式神。複数の妖怪へ連鎖する白紫の霊弾を絶え間なく放つ。',
+    roleTag: '連鎖陰陽霊弾',
     accentColor: '#a855f7',
-    secondaryColor: '#22d3ee',
+    secondaryColor: '#38bdf8',
     modelShape: 'summon_nebula',
     metrics: [
-      { label: '攻撃力', value: 88 },
+      { label: '攻撃力', value: 90 },
       { label: '手数', value: 90 },
       { label: '制圧範囲', value: 96 },
     ],
     combatParams: {
-      cooldownSec: 0.75,
-      damageMul: 1.55,
+      cooldownSec: 0.72,
+      damageMul: 1.6,
       chainCount: 3,
     },
   },

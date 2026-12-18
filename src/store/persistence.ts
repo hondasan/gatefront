@@ -1,14 +1,36 @@
-import { BASE_UPGRADES, getBaseUpgradeCost } from '../game/data/baseUpgrades';
+import {
+  BASE_UPGRADES,
+  computeTotalSpentKoban,
+  getBaseUpgradeCost,
+} from '../game/data/baseUpgrades';
 import { EQUIPMENT_MAP } from '../game/data/equipment';
 import { LEADERBOARD_SEED } from '../game/data/leaderboardSeed';
+import { SENGOKU_WEAPON_MAP } from '../game/data/sengokuWeapons';
 import type {
   ActiveRunSnapshot,
   BaseUpgradeLevels,
   GatefrontSaveData,
+  SengokuWeaponId,
 } from '../game/data/types';
 
 export const SAVE_STORAGE_KEY = 'gatefront_save_v1';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
+
+export const DEFAULT_BASE_UPGRADES: BaseUpgradeLevels = {
+  baseDamage: 0,
+  captainHp: 0,
+  startArmor: 0,
+  fireRate: 0,
+  moveSpeed: 0,
+  critRate: 0,
+  startSoldiers: 0,
+  startBullets: 0,
+  supportCharge: 0,
+  kobanGain: 0,
+  kobanMagnet: 0,
+  chestLuck: 0,
+  phoenixTalisman: 0,
+};
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -31,7 +53,7 @@ export function createInitialSaveData(): GatefrontSaveData {
   return {
     version: SAVE_VERSION,
     profile: {
-      nickname: '指揮官-01',
+      nickname: '若武者-01',
       points: 60,
       totalPointsEarned: 60,
       settings: {
@@ -42,13 +64,9 @@ export function createInitialSaveData(): GatefrontSaveData {
         showKeyGuide: true,
       },
     },
-    baseUpgrades: {
-      startBullets: 0,
-      captainHp: 0,
-      baseDamage: 0,
-      startArmor: 0,
-      supportCharge: 0,
-    },
+    baseUpgrades: { ...DEFAULT_BASE_UPGRADES },
+    unlockedWeapons: ['weapon_katana_soyo'],
+    selectedStartWeapon: 'weapon_katana_soyo',
     records: {
       bestScore: 0,
       bestDistance: 0,
@@ -75,7 +93,7 @@ export function sanitizeSaveData(raw: unknown): GatefrontSaveData {
   const obj = raw as Partial<GatefrontSaveData>;
   const profile = obj.profile ?? initial.profile;
   const settings = profile.settings ?? initial.profile.settings;
-  const baseUpgrades = obj.baseUpgrades ?? initial.baseUpgrades;
+  const rawBase = (obj.baseUpgrades ?? {}) as Partial<BaseUpgradeLevels>;
   const records = obj.records ?? initial.records;
 
   const unlocked = Array.isArray(obj.codexUnlocked)
@@ -91,6 +109,31 @@ export function sanitizeSaveData(raw: unknown): GatefrontSaveData {
     unlocked.unshift('primary_blue_falcon');
   }
 
+  const unlockedWeapons: SengokuWeaponId[] = Array.isArray(obj.unlockedWeapons)
+    ? Array.from(
+        new Set(
+          obj.unlockedWeapons.filter(
+            (id): id is SengokuWeaponId =>
+              typeof id === 'string' && Boolean(SENGOKU_WEAPON_MAP[id as SengokuWeaponId])
+          )
+        )
+      )
+    : ['weapon_katana_soyo'];
+  if (!unlockedWeapons.includes('weapon_katana_soyo')) {
+    unlockedWeapons.unshift('weapon_katana_soyo');
+  }
+
+  const selectedStartWeapon: SengokuWeaponId =
+    typeof obj.selectedStartWeapon === 'string' &&
+    unlockedWeapons.includes(obj.selectedStartWeapon as SengokuWeaponId)
+      ? (obj.selectedStartWeapon as SengokuWeaponId)
+      : 'weapon_katana_soyo';
+
+  const sanitizedBase: BaseUpgradeLevels = { ...DEFAULT_BASE_UPGRADES };
+  for (const def of BASE_UPGRADES) {
+    sanitizedBase[def.id] = clampInt(rawBase[def.id], 0, def.maxLevel, 0);
+  }
+
   const leaderboard = Array.isArray(obj.localLeaderboard)
     ? obj.localLeaderboard
         .filter(
@@ -101,7 +144,7 @@ export function sanitizeSaveData(raw: unknown): GatefrontSaveData {
             typeof item.distance === 'number'
         )
         .map((item) => ({
-          nickname: item.nickname.slice(0, 16) || '指揮官',
+          nickname: item.nickname.slice(0, 16) || '若武者',
           score: Math.max(0, Math.floor(item.score)),
           distance: Math.max(0, Math.floor(item.distance)),
           bossKills: Math.max(0, Math.floor(item.bossKills ?? 0)),
@@ -140,13 +183,9 @@ export function sanitizeSaveData(raw: unknown): GatefrontSaveData {
           settings.showKeyGuide !== undefined ? Boolean(settings.showKeyGuide) : true,
       },
     },
-    baseUpgrades: {
-      startBullets: clampInt(baseUpgrades.startBullets, 0, 2, 0),
-      captainHp: clampInt(baseUpgrades.captainHp, 0, 3, 0),
-      baseDamage: clampInt(baseUpgrades.baseDamage, 0, 3, 0),
-      startArmor: clampInt(baseUpgrades.startArmor, 0, 2, 0),
-      supportCharge: clampInt(baseUpgrades.supportCharge, 0, 3, 0),
-    },
+    baseUpgrades: sanitizedBase,
+    unlockedWeapons,
+    selectedStartWeapon,
     records: {
       bestScore: clampInt(records.bestScore, 0, 999_999_999, 0),
       bestDistance: clampInt(records.bestDistance, 0, 9_999_999, 0),
@@ -203,13 +242,13 @@ export function purchaseBaseUpgrade(
   const def = BASE_UPGRADES.find((item) => item.id === id);
   if (!def) return { success: false, data, reason: '不明な強化項目です' };
 
-  const currentLevel = data.baseUpgrades[id];
+  const currentLevel = data.baseUpgrades[id] ?? 0;
   const cost = getBaseUpgradeCost(id, currentLevel);
   if (cost === null) {
-    return { success: false, data, reason: '最大レベルに達しています' };
+    return { success: false, data, reason: '最大鍛錬に達しています' };
   }
   if (data.profile.points < cost) {
-    return { success: false, data, reason: 'ポイントが不足しています' };
+    return { success: false, data, reason: '小判が不足しています' };
   }
 
   const next: GatefrontSaveData = {
@@ -224,6 +263,71 @@ export function purchaseBaseUpgrade(
     },
   };
   return { success: true, data: writeSaveData(next, storage) };
+}
+
+export function unlockWeaponInSave(
+  data: GatefrontSaveData,
+  weaponId: SengokuWeaponId,
+  storage: StorageLike | null = getDefaultStorage()
+): { success: boolean; data: GatefrontSaveData; reason?: string } {
+  const def = SENGOKU_WEAPON_MAP[weaponId];
+  if (!def) return { success: false, data, reason: '不明な武器です' };
+  if (data.unlockedWeapons.includes(weaponId)) {
+    return { success: false, data, reason: '既に解放済みです' };
+  }
+  if (data.profile.points < def.unlockCost) {
+    return { success: false, data, reason: '小判が不足しています' };
+  }
+
+  const next: GatefrontSaveData = {
+    ...data,
+    profile: {
+      ...data.profile,
+      points: data.profile.points - def.unlockCost,
+    },
+    unlockedWeapons: [...data.unlockedWeapons, weaponId],
+    selectedStartWeapon: weaponId,
+  };
+  return { success: true, data: writeSaveData(next, storage) };
+}
+
+export function selectStartWeaponInSave(
+  data: GatefrontSaveData,
+  weaponId: SengokuWeaponId,
+  storage: StorageLike | null = getDefaultStorage()
+): GatefrontSaveData {
+  if (!data.unlockedWeapons.includes(weaponId)) return data;
+  return writeSaveData(
+    {
+      ...data,
+      selectedStartWeapon: weaponId,
+    },
+    storage
+  );
+}
+
+export function refundAllBaseUpgradesInSave(
+  data: GatefrontSaveData,
+  storage: StorageLike | null = getDefaultStorage()
+): { refundedKoban: number; data: GatefrontSaveData } {
+  const refundedKoban = computeTotalSpentKoban(data.baseUpgrades, data.unlockedWeapons);
+  if (refundedKoban <= 0) {
+    return { refundedKoban: 0, data };
+  }
+  const next: GatefrontSaveData = {
+    ...data,
+    profile: {
+      ...data.profile,
+      points: data.profile.points + refundedKoban,
+    },
+    baseUpgrades: { ...DEFAULT_BASE_UPGRADES },
+    unlockedWeapons: ['weapon_katana_soyo'],
+    selectedStartWeapon: 'weapon_katana_soyo',
+  };
+  return {
+    refundedKoban,
+    data: writeSaveData(next, storage),
+  };
 }
 
 export function spendPoints(
@@ -301,9 +405,9 @@ export function calculateEarnedPoints(
   distance: number,
   bossKills: number
 ): number {
-  const fromScore = Math.floor(score / 420);
-  const fromDistance = Math.floor(distance / 28);
-  const fromBoss = bossKills * 35;
+  const fromScore = Math.floor(score / 600);
+  const fromDistance = Math.floor(distance / 22);
+  const fromBoss = bossKills * 45;
   return Math.max(10, fromScore + fromDistance + fromBoss);
 }
 
@@ -314,6 +418,7 @@ export function finalizeRunInSave(
     distance: number;
     bossKills: number;
     durationSec: number;
+    earnedKoban?: number;
     usedEquipmentIds?: string[];
   },
   storage: StorageLike | null = getDefaultStorage()
@@ -323,7 +428,9 @@ export function finalizeRunInSave(
   const bossKills = Math.max(0, Math.floor(result.bossKills));
   const durationSec = Math.max(1, Math.floor(result.durationSec));
 
-  const earnedPoints = calculateEarnedPoints(score, distance, bossKills);
+  const baseReward = calculateEarnedPoints(score, distance, bossKills);
+  const kobanPicked = Math.max(0, Math.floor(result.earnedKoban ?? 0));
+  const earnedPoints = baseReward + kobanPicked;
   const isNewBest = score > data.records.bestScore;
 
   const unlocked = new Set(data.codexUnlocked);

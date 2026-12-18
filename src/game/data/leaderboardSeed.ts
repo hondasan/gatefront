@@ -2,7 +2,7 @@ import type { GatefrontSaveData } from './types';
 
 export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
   {
-    nickname: 'スカイコマンダー',
+    nickname: '織田・魔王軍',
     score: 284500,
     distance: 4620,
     bossKills: 6,
@@ -10,7 +10,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: '鉄壁ノヴァ',
+    nickname: '鉄壁ノ本多忠勝',
     score: 215800,
     distance: 3850,
     bossKills: 5,
@@ -18,7 +18,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: '紅蓮レールガン',
+    nickname: '紅蓮種子島隊',
     score: 164200,
     distance: 3120,
     bossKills: 4,
@@ -26,7 +26,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: 'ソロ・スカウト',
+    nickname: '単騎剣豪・武蔵',
     score: 121900,
     distance: 2480,
     bossKills: 3,
@@ -34,7 +34,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: 'サンダーボルト',
+    nickname: '雷神・立花道雪',
     score: 88400,
     distance: 1920,
     bossKills: 2,
@@ -42,7 +42,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: 'クリムゾンエース',
+    nickname: '朱備え真田幸村',
     score: 64300,
     distance: 1540,
     bossKills: 2,
@@ -50,7 +50,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: 'アズールガーディアン',
+    nickname: '陰陽師・晴明流',
     score: 42100,
     distance: 1120,
     bossKills: 1,
@@ -58,7 +58,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: 'グレイシャースナイプ',
+    nickname: '破魔弓・那須',
     score: 28600,
     distance: 840,
     bossKills: 1,
@@ -66,7 +66,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: 'ハウンドマスター',
+    nickname: '妖狐狩り・小次郎',
     score: 14900,
     distance: 560,
     bossKills: 0,
@@ -74,7 +74,7 @@ export const LEADERBOARD_SEED: GatefrontSaveData['localLeaderboard'] = [
     isSeed: true,
   },
   {
-    nickname: 'ルーキーアルファ',
+    nickname: '若武者・初陣',
     score: 7200,
     distance: 310,
     bossKills: 0,

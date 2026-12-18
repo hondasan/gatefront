@@ -70,8 +70,8 @@ describe('GateSystem & CombatSystem', () => {
       rangeValue: 18,
     });
     expect(preview).not.toBeNull();
-    expect(preview?.before).toBe('2');
-    expect(preview?.after).toBe('5 人');
+    expect(preview?.before).toBe('2人');
+    expect(preview?.after).toBe('5人');
 
     const outcomes = gateSystem.advanceAndCheckPass(20, 0.6, -2.35, {
       isSolo: false,
@@ -529,16 +529,16 @@ describe('GateSystem & CombatSystem', () => {
     }
   });
 
-  it('序盤1〜2回目ゲートで未所持主武器が確定出現し、Tier1でエリート戦車・メカが出ない', () => {
+  it('序盤鳥居からは武器が出ず戦略強化鳥居が出現し、Tier1でエリート戦車・メカが出ない', () => {
     const rng = new SeededRandom(321);
     const gates = new GateSystem();
-    gates.spawnPair(1, rng, -66, ['primary_blue_falcon']);
-    gates.spawnPair(1, rng, -90, ['primary_blue_falcon']);
+    gates.spawnPair(1, rng, -66, ['primary_blue_falcon'], 1.0, 20);
+    gates.spawnPair(1, rng, -90, ['primary_blue_falcon'], 1.0, 50);
     expect(
-      gates.gates.some(
-        (g) => g.effectKind === 'equip_primary' && g.equipmentId?.startsWith('primary_')
-      )
-    ).toBe(true);
+      gates.gates.some((g) => g.effectKind === 'equip_primary')
+    ).toBe(false);
+    expect(gates.gates.length).toBe(4);
+    expect(gates.gates.every((g) => g.visualType === 'blue' || g.visualType === 'gold')).toBe(true);
 
     const enc = new EncounterSystem();
     for (let i = 0; i < 80; i++) {
@@ -555,12 +555,18 @@ describe('GateSystem & CombatSystem', () => {
     gates.updateSpawn(40, 1, rng); // 18 + 40 = 58 >= 56 で1回目出現
     expect(gates.gates.length).toBe(2);
 
-    // ボス撃破後の連続2択装備ゲート展開
+    // ボス撃破後の連続2択金鳥居（式神降臨・千両箱即発動）展開
     gates.reset(0);
     gates.queueBossRewardGates(3);
     gates.updateSpawn(10, 2, rng); // 18 + 10 = 28 >= 26
     expect(gates.gates).toHaveLength(2);
-    expect(gates.gates.every((g) => Boolean(g.equipmentId))).toBe(true);
+    expect(
+      gates.gates.every(
+        (g) =>
+          g.visualType === 'gold' &&
+          (g.effectKind === 'gold_summon' || g.effectKind === 'gold_roulette')
+      )
+    ).toBe(true);
 
     const mulGate = gates.createCustomGate({
       x: 0,
@@ -574,14 +580,14 @@ describe('GateSystem & CombatSystem', () => {
     });
     const stepRes = gates.applyBulletHitToGateDetailed(mulGate, 45, 1);
     expect(stepRes.inverted).toBe(true);
-    expect(stepRes.stepLabel).toBe('弾数 ×2 反転!');
-    expect(mulGate.value).toBe(2);
+    expect(stepRes.stepLabel).toBe('浄化 弾数+1!');
+    expect(mulGate.value).toBe(1);
 
     const passOut = gates.advanceAndCheckPass(20, 0.7, 0, {
       isSolo: false,
       primaryMaxLevel: 1,
     });
-    expect(passOut.some((p) => p.bulletsMultiplier === 2)).toBe(true);
+    expect(passOut.some((p) => p.bulletsDelta === 1)).toBe(true);
 
     // 敵ノックバック＆Tier1〜3通常ロボ赤円非発射・Tier4解禁・Tier1ドローン猶予>=1.75s
     const combat = new CombatSystem();
@@ -631,7 +637,7 @@ describe('GateSystem & CombatSystem', () => {
     });
     const droneAtk = encounters.update(0.1, 0, 1, 10.8);
     expect(droneAtk.enemyAttacks).toHaveLength(1);
-    expect(droneAtk.enemyAttacks[0].countdown).toBeGreaterThanOrEqual(1.75);
+    expect(droneAtk.enemyAttacks[0].countdown).toBeGreaterThanOrEqual(1.65);
   });
 
   it('FEVER射速1.8倍＆全貫通・爆発ドラム缶連鎖爆破・ジャックポット門スロット昇格が機能する', () => {

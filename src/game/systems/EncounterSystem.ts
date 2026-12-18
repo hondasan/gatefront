@@ -3,8 +3,39 @@ import type {
   EnemyVisualKind,
   EncounterNodeSnapshot,
   LaneSide,
+  YokaiFactionId,
 } from '../data/types';
 import { SeededRandom } from '../engine/Random';
+
+export const FACTION_INFOS: Record<
+  YokaiFactionId,
+  { id: YokaiFactionId; name: string; subtitle: string; accentColor: string }
+> = {
+  oni_assault: {
+    id: 'oni_assault',
+    name: '鬼の突撃隊',
+    subtitle: '高速赤鬼 × 大盾鬼武者',
+    accentColor: '#ef4444',
+  },
+  tsuchigumo_nest: {
+    id: 'tsuchigumo_nest',
+    name: '土蜘蛛の巣窟',
+    subtitle: '蛇行妖魔 × 撃破時分裂',
+    accentColor: '#a855f7',
+  },
+  archer_ninja: {
+    id: 'archer_ninja',
+    name: '妖弓＆影忍び隊',
+    subtitle: '狙撃火矢 × 瞬歩影忍び',
+    accentColor: '#38bdf8',
+  },
+  hyakki_lantern: {
+    id: 'hyakki_lantern',
+    name: '百鬼提灯隊',
+    subtitle: '浮遊提灯 × 撃破時自爆誘爆',
+    accentColor: '#fb923c',
+  },
+};
 
 export interface ActiveEnemy {
   id: number;
@@ -20,6 +51,10 @@ export interface ActiveEnemy {
   maxHp: number;
   isElite: boolean;
   mysteryReward?: boolean;
+  guaranteeChest?: boolean;
+  splitOnDeath?: boolean;
+  explodeOnDeath?: boolean;
+  teleportCooldown?: number;
   escapeTimer?: number;
   scoreValue: number;
   supportValue: number;
@@ -32,7 +67,7 @@ export interface ActiveEnemy {
   slowRatio: number;
   scale: number;
   shielded: boolean;
-  shieldBreakHold: number; // 0 -> 0.5s
+  shieldBreakHold: number;
   attackCooldown: number;
 }
 
@@ -84,28 +119,46 @@ export interface EncounterUpdateOutcome {
 export class EncounterSystem {
   enemies: ActiveEnemy[] = [];
   nodes: ActiveEncounterNode[] = [];
+  activeFactions: [YokaiFactionId, YokaiFactionId] = ['oni_assault', 'tsuchigumo_nest'];
 
   private nextEnemyId = 1;
   private nextNodeId = 1;
   private waveSpawnTimer = 0.8;
-  private encounterTimer = 14;
-  private goldenDroneTimer = 24;
+  private encounterTimer = 15;
+  private goldenDroneTimer = 26;
   waveKills = 0;
   waveTarget = 30;
 
-  reset(waveKills = 0, waveTarget = 30): void {
+  reset(waveKills = 0, waveTarget = 30, rng?: SeededRandom): void {
     this.enemies = [];
     this.nodes = [];
-    this.waveSpawnTimer = 0.7;
-    this.encounterTimer = 13;
-    this.goldenDroneTimer = 24;
+    this.waveSpawnTimer = 0.65;
+    this.encounterTimer = 14;
+    this.goldenDroneTimer = 26;
     this.waveKills = waveKills;
     this.waveTarget = waveTarget;
+    if (rng) {
+      this.rollFactions(rng);
+    }
   }
 
-  spawnEnemy(params: Partial<ActiveEnemy> & { kind: EnemyVisualKind; x: number; z: number }): ActiveEnemy {
-    if (this.enemies.length >= 80) {
-      // プール上限80：最も古い非ボス雑魚を置き換える
+  rollFactions(rng: SeededRandom): [YokaiFactionId, YokaiFactionId] {
+    const all: YokaiFactionId[] = [
+      'oni_assault',
+      'tsuchigumo_nest',
+      'archer_ninja',
+      'hyakki_lantern',
+    ];
+    const first = rng.pick(all);
+    const second = rng.pick(all.filter((f) => f !== first));
+    this.activeFactions = [first, second];
+    return this.activeFactions;
+  }
+
+  spawnEnemy(
+    params: Partial<ActiveEnemy> & { kind: EnemyVisualKind; x: number; z: number }
+  ): ActiveEnemy {
+    if (this.enemies.length >= 84) {
       const idx = this.enemies.findIndex((e) => e.kind !== 'miniboss' && e.kind !== 'shadow');
       if (idx >= 0) this.enemies.splice(idx, 1);
     }
@@ -116,18 +169,26 @@ export class EncounterSystem {
       x: params.x,
       baseX: params.x,
       age: 0,
-      y: params.y ?? (params.kind === 'drone' || params.kind === 'golden_drone' ? 1.95 : 0),
+      y:
+        params.y ??
+        (params.kind === 'drone' || params.kind === 'golden_drone' || params.kind === 'lantern'
+          ? 1.75
+          : 0),
       z: params.z,
       vx: params.vx ?? 0,
-      vz: params.vz ?? 7.0,
+      vz: params.vz ?? 7.8,
       hp: params.hp ?? maxHp,
       maxHp,
       isElite: params.isElite ?? false,
       mysteryReward: params.mysteryReward ?? false,
+      guaranteeChest: params.guaranteeChest ?? false,
+      splitOnDeath: params.splitOnDeath ?? false,
+      explodeOnDeath: params.explodeOnDeath ?? params.kind === 'lantern',
+      teleportCooldown: params.teleportCooldown ?? (params.kind === 'ninja' ? 1.85 : undefined),
       escapeTimer: params.escapeTimer,
       scoreValue: params.scoreValue ?? 120,
       supportValue: params.supportValue ?? 3.5,
-      contactDamage: params.contactDamage ?? (params.kind === 'supply_box' ? 0 : 16),
+      contactDamage: params.contactDamage ?? (params.kind === 'supply_box' ? 0 : 18),
       hitFlash: 0,
       hitBounce: 0,
       burnTimer: 0,
@@ -139,9 +200,12 @@ export class EncounterSystem {
       shieldBreakHold: 0,
       attackCooldown:
         params.attackCooldown ??
-        (params.kind === 'drone' || params.kind === 'tank' || params.kind === 'mech' || params.kind === 'miniboss'
-          ? 1.7
-          : 3.4),
+        (params.kind === 'drone' ||
+        params.kind === 'tank' ||
+        params.kind === 'mech' ||
+        params.kind === 'miniboss'
+          ? 1.65
+          : 3.1),
     };
     this.enemies.push(enemy);
     return enemy;
@@ -151,14 +215,32 @@ export class EncounterSystem {
     this.nodes.push({
       id: this.nextNodeId++,
       kind: 'chest',
-      x,
-      z,
+      x: Math.max(-4.1, Math.min(4.1, x)),
+      z: Math.min(-4, Math.max(-46, z)),
       vx: 0,
-      radius: 1.5,
+      radius: 1.75,
       progress: 0,
-      duration: 20,
+      duration: 24,
       elapsed: 0,
-      label: 'ゴールド宝箱',
+      label: '千両箱',
+    });
+  }
+
+  spawnOmikujiOni(tier: number, rng: SeededRandom): void {
+    const hpScale = 1 + (tier - 1) * 0.45;
+    this.spawnEnemy({
+      kind: 'mech',
+      x: rng.next() < 0.5 ? -1.8 : 1.8,
+      z: -38,
+      vz: 6.4,
+      maxHp: Math.round(280 * hpScale),
+      isElite: true,
+      guaranteeChest: true,
+      scoreValue: 800,
+      supportValue: 18,
+      contactDamage: 24 + tier * 3,
+      scale: 1.5,
+      attackCooldown: 1.7,
     });
   }
 
@@ -171,8 +253,9 @@ export class EncounterSystem {
       z: -40,
       vx: startX < 0 ? 4.6 : -4.6,
       vz: 11.5,
-      maxHp: Math.round((145 + (tier - 1) * 75) * 1.0),
+      maxHp: Math.round(160 + (tier - 1) * 85),
       isElite: true,
+      guaranteeChest: true,
       escapeTimer: 9.5,
       scoreValue: 1500,
       supportValue: 30,
@@ -182,36 +265,7 @@ export class EncounterSystem {
   }
 
   spawnMysteryAmbush(tier: number, rng: SeededRandom): void {
-    const hpScale = 1 + (tier - 1) * 0.42;
-    this.spawnEnemy({
-      kind: 'tank',
-      x: rng.next() < 0.5 ? -2.2 : 2.2,
-      z: -42,
-      vz: 6.2,
-      maxHp: Math.round(165 * hpScale),
-      isElite: true,
-      mysteryReward: true,
-      scoreValue: 550,
-      supportValue: 14,
-      contactDamage: 22 + tier * 2,
-      scale: 1.32,
-      attackCooldown: 1.8,
-    });
-    for (const ox of [-3.1, 0, 3.1]) {
-      this.spawnEnemy({
-        kind: 'robot',
-        x: ox,
-        z: -44,
-        vz: 7.1,
-        maxHp: Math.round(42 * hpScale),
-        isElite: true,
-        mysteryReward: true,
-        scoreValue: 220,
-        supportValue: 5,
-        contactDamage: 15 + tier * 2,
-        scale: 1.1,
-      });
-    }
+    this.spawnOmikujiOni(tier, rng);
   }
 
   updateSpawning(
@@ -225,17 +279,27 @@ export class EncounterSystem {
       enemyHpMul?: number;
       eliteRateMul?: number;
       goldenDroneRateMul?: number;
+      spawnRateMul?: number;
     }
   ): void {
     if (bossActive) return;
 
-    this.waveSpawnTimer -= dt;
+    const rateMul = options?.spawnRateMul ?? 1.0;
+    this.waveSpawnTimer -= dt * rateMul;
     if (this.waveSpawnTimer <= 0) {
-      this.waveSpawnTimer = Math.max(1.05, (tier <= 2 ? 2.05 : 2.3) - (tier - 1) * 0.2);
+      // 150m〜300mで初期未強化を容赦なく押し切るテンポカーブ
+      const baseInterval =
+        distance < 90
+          ? 2.05
+          : distance < 180
+            ? 1.72
+            : distance < 320
+              ? 1.48
+              : 1.32;
+      this.waveSpawnTimer = Math.max(0.95, baseInterval - Math.max(0, tier - 1) * 0.14);
       this.spawnWaveGroup(tier, rng, distance, options);
     }
 
-    // 逃走する黄金輸送ドローン
     const goldenMul = options?.goldenDroneRateMul ?? 1.0;
     this.goldenDroneTimer -= dt * goldenMul;
     if (this.goldenDroneTimer <= 0) {
@@ -243,10 +307,9 @@ export class EncounterSystem {
       this.spawnGoldenDrone(tier, rng);
     }
 
-    // 第6段以降の途中遭遇・ミニ挑戦
     this.encounterTimer -= dt;
     if (this.encounterTimer <= 0) {
-      this.encounterTimer = tier >= 6 ? 15.0 : 19.0;
+      this.encounterTimer = tier >= 6 ? 15.0 : 20.0;
       this.spawnRandomEncounter(tier, rng);
     }
   }
@@ -262,179 +325,234 @@ export class EncounterSystem {
     }
   ): void {
     const hpMul = options?.enemyHpMul ?? 1.0;
-    const hpScale =
-      (tier === 1 ? 1.0 : 1 + (tier - 1) * 0.4 + Math.max(0, tier - 3) * 0.18) * hpMul;
+    // 未強化の初期装備（DPS目安 ~50-65）に対し、180〜280mで押し負けるスケーリング
+    const distScale =
+      distance < 80
+        ? 1.0
+        : distance < 220
+          ? 1.0 + (distance - 80) * 0.0062
+          : 1.87 + (distance - 220) * 0.0045;
+    const hpScale = distScale * (1 + (tier - 1) * 0.34) * hpMul;
     const laneCenter = rng.next() < 0.5 ? -2.35 : 2.35;
-    const dualSide = distance >= 100;
+    const dualSide = distance >= 95;
     const roll = rng.next();
-    const eliteBonusThreshold = (options?.eliteRateMul ?? 1.0) > 1.2 && tier >= 2 ? 0.22 : 0.9;
 
-    // 0〜200m：赤鬼・提灯お化け・丸太障害物・火薬樽・金色兵糧箱
-    // 200m〜：紫の土蜘蛛・妖弓兵（火矢射撃）・大盾の大鬼武者解禁
-    const allowSpider = distance >= 200 || tier >= 2;
-    const allowHeavyOni = distance >= 230 || tier >= 2;
+    const faction = rng.pick(this.activeFactions);
 
-    if (roll < 0.44) {
-      // 横一列の赤鬼・骸骨足軽隊列
+    if (roll < 0.36) {
+      // 横列隊列（赤鬼・骸骨足軽）
       const rowXSlices = dualSide
-        ? [-3.8, -2.6, -1.5, 1.5, 2.6, 3.8]
+        ? [-3.85, -2.7, -1.5, 1.5, 2.7, 3.85]
         : [-1.1, 0, 1.1].map((ox) => Math.max(-4.3, Math.min(4.3, laneCenter + ox)));
-      const rows = tier >= 2 ? 2 : 1;
+      const rows = distance >= 155 || tier >= 2 ? 2 : 1;
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < rowXSlices.length; c++) {
+          const isSkeleton = (c + r) % 2 === 1;
           this.spawnEnemy({
-            kind: 'robot',
+            kind: isSkeleton ? 'shadow' : 'robot',
             x: rowXSlices[c] + rng.range(-0.12, 0.12),
-            z: -56 - r * 1.9,
-            vz: 7.4 + (tier - 1) * 0.12,
-            maxHp: Math.round((tier === 1 ? 21 : tier === 2 ? 28 : 36) * hpScale),
+            z: -56 - r * 2.0,
+            vz: (faction === 'oni_assault' ? 8.6 : 7.8) + (tier - 1) * 0.16,
+            maxHp: Math.round(24 * hpScale),
             scoreValue: 115,
-            supportValue: 3.4,
-            contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
+            supportValue: 3.2,
+            contactDamage: 16 + Math.floor(tier * 2.5),
             scale: 1.0,
-            attackCooldown: 2.8 + (c % 3) * 0.75,
+            attackCooldown: 2.3 + (c % 3) * 0.65,
           });
         }
       }
-    } else if (roll < 0.66 && allowSpider) {
-      // 200m以降：紫の土蜘蛛（クモ型妖怪）群
-      const sides = dualSide ? [-2.4, 2.4] : [laneCenter];
-      for (const sc of sides) {
-        const count = dualSide ? 3 : tier === 1 ? 4 : 5;
-        for (let i = 0; i < count; i++) {
+    } else if (roll < 0.62) {
+      // 勢力別の特徴的な中核ウェーブ
+      if (faction === 'tsuchigumo_nest' && distance >= 110) {
+        // 蛇行土蜘蛛（撃破時子蜘蛛分裂）
+        const sides = dualSide ? [-2.4, 2.4] : [laneCenter];
+        for (const sc of sides) {
+          const count = dualSide ? 3 : 4;
+          for (let i = 0; i < count; i++) {
+            this.spawnEnemy({
+              kind: 'spider',
+              x: Math.max(-4.1, Math.min(4.1, sc + (i - (count - 1) / 2) * 0.85)),
+              z: -56 - i * 1.25,
+              vz: 8.6 + (tier - 1) * 0.18,
+              maxHp: Math.round(22 * hpScale),
+              splitOnDeath: true,
+              scoreValue: 145,
+              supportValue: 3.6,
+              contactDamage: 16 + tier * 2,
+              scale: 0.95,
+            });
+          }
+        }
+      } else if (faction === 'archer_ninja' && distance >= 110) {
+        // 妖弓兵＋瞬間移動影忍び
+        for (let i = 0; i < 2; i++) {
           this.spawnEnemy({
-            kind: 'spider',
-            x: Math.max(-4.1, Math.min(4.1, sc + (i - (count - 1) / 2) * 0.85)),
-            z: -57 - i * 1.15,
-            vx: 0,
-            vz: (tier === 1 ? 8.2 : 8.8) + (tier - 1) * 0.14,
-            maxHp: Math.round((tier === 1 ? 18 : tier === 2 ? 24 : 30) * hpScale),
-            scoreValue: 140,
-            supportValue: 3.6,
-            contactDamage: tier <= 2 ? 12 + tier * 2 : 15 + tier * 3,
-            scale: 0.9,
+            kind: 'drone',
+            x: i === 0 ? -3.2 : 3.2,
+            y: 1.95,
+            z: -54 - i * 2.0,
+            vx: i === 0 ? 2.1 : -2.1,
+            vz: 7.7,
+            maxHp: Math.round(32 * hpScale),
+            scoreValue: 170,
+            supportValue: 4.0,
+            contactDamage: 16 + tier * 2,
+            scale: 0.98,
+            attackCooldown: 1.45 + i * 0.6,
+          });
+        }
+        for (const nx of [-2.3, 2.3]) {
+          this.spawnEnemy({
+            kind: 'ninja',
+            x: nx,
+            z: -55.5,
+            vz: 9.1,
+            teleportCooldown: 1.75,
+            maxHp: Math.round(28 * hpScale),
+            scoreValue: 195,
+            supportValue: 4.5,
+            contactDamage: 19 + tier * 2,
+            scale: 1.0,
+          });
+        }
+      } else if (faction === 'hyakki_lantern' && distance >= 100) {
+        // 提灯お化け（撃破時自爆誘爆）
+        const lxList = dualSide ? [-3.4, -1.6, 1.6, 3.4] : [-1.2, 0, 1.2].map((o) => laneCenter + o);
+        for (let i = 0; i < lxList.length; i++) {
+          this.spawnEnemy({
+            kind: 'lantern',
+            x: Math.max(-4.1, Math.min(4.1, lxList[i])),
+            y: 1.65,
+            z: -55 - (i % 2) * 1.8,
+            vx: i % 2 === 0 ? 1.1 : -1.1,
+            vz: 8.2,
+            explodeOnDeath: true,
+            maxHp: Math.round(26 * hpScale),
+            scoreValue: 165,
+            supportValue: 4.2,
+            contactDamage: 18 + tier * 2,
+            scale: 1.02,
+          });
+        }
+      } else {
+        // 鬼の突撃隊：速い赤鬼の突進
+        const rushXs = [-3.2, -1.4, 1.4, 3.2];
+        for (let i = 0; i < rushXs.length; i++) {
+          this.spawnEnemy({
+            kind: 'robot',
+            x: rushXs[i],
+            z: -56 - i * 0.9,
+            vz: 9.4 + (tier - 1) * 0.2,
+            maxHp: Math.round(24 * hpScale),
+            scoreValue: 135,
+            supportValue: 3.5,
+            contactDamage: 18 + tier * 2,
+            scale: 1.02,
           });
         }
       }
     } else if (roll < 0.80) {
-      // 提灯お化け／妖弓兵（スウィープ飛行）
-      const startLeft = rng.next() < 0.5;
-      const droneCount = tier >= 3 ? 3 : 2;
+      // 遠距離妖弓スウィープ + 前衛丸太
+      this.spawnEnemy({
+        kind: 'barricade',
+        x: distance < 150 ? 0 : laneCenter,
+        z: -56,
+        vz: 7.8,
+        maxHp: Math.round(58 * hpScale),
+        scoreValue: 190,
+        supportValue: 3.8,
+        contactDamage: 18 + tier * 3,
+        scale: 1.15,
+      });
+      const droneCount = distance >= 160 ? 3 : 2;
       for (let i = 0; i < droneCount; i++) {
         this.spawnEnemy({
           kind: 'drone',
-          x: startLeft ? -3.9 + i * 1.3 : 3.9 - i * 1.3,
+          x: -3.4 + i * 3.1,
           y: 1.95,
-          z: -55 - i * 2.4,
-          vx: startLeft ? 2.2 : -2.2,
-          vz: tier === 1 ? 7.4 : 7.8,
-          maxHp: Math.round((tier === 1 ? 26 : tier === 2 ? 36 : 46) * hpScale),
+          z: -55 - i * 1.8,
+          vx: i % 2 === 0 ? 2.2 : -2.2,
+          vz: 7.8,
+          maxHp: Math.round(30 * hpScale),
           scoreValue: 165,
           supportValue: 4.0,
-          contactDamage: tier <= 2 ? 14 : 18 + tier * 3,
+          contactDamage: 16 + tier * 2,
           scale: 0.95,
-          attackCooldown: (tier === 1 ? 2.1 : 1.6) + i * 0.65,
-        });
-      }
-      if (dualSide) {
-        for (const ox of [-3.3, -2.0, 2.0, 3.3]) {
-          this.spawnEnemy({
-            kind: 'robot',
-            x: ox,
-            z: -56.5,
-            vz: 7.4,
-            maxHp: Math.round((tier === 1 ? 20 : 28) * hpScale),
-            scoreValue: 115,
-            supportValue: 3.0,
-            contactDamage: 14,
-          });
-        }
-      }
-    } else if ((roll < 0.91 && eliteBonusThreshold > 0.5) || !allowHeavyOni) {
-      // 中央で回転する丸太障害物 + 後続赤鬼
-      this.spawnEnemy({
-        kind: 'barricade',
-        x: distance < 160 ? 0 : laneCenter,
-        z: -57,
-        vz: 7.8,
-        maxHp: Math.round((tier === 1 ? 52 : tier === 2 ? 75 : 92) * hpScale),
-        scoreValue: 185,
-        supportValue: 3.5,
-        contactDamage: tier <= 2 ? 15 : 22 + tier * 3,
-        scale: 1.15,
-      });
-      const sideXs = dualSide ? [-3.4, -2.2, 2.2, 3.4] : [-laneCenter];
-      for (const sx of sideXs) {
-        this.spawnEnemy({
-          kind: 'robot',
-          x: sx,
-          z: -59,
-          vz: 7.6,
-          maxHp: Math.round((tier === 1 ? 20 : 32) * hpScale),
-          scoreValue: 120,
-          supportValue: 3.2,
-          contactDamage: tier <= 2 ? 12 + tier * 2 : 16 + tier * 3,
-          attackCooldown: 2.7,
+          attackCooldown: 1.55 + i * 0.55,
         });
       }
     } else {
-      // 大盾を構えた大鬼武者（エリート）
-      const isHeavyMech = rng.next() < 0.45;
-      this.spawnEnemy({
-        kind: isHeavyMech ? 'mech' : 'tank',
-        x: laneCenter,
-        z: -57,
-        vz: isHeavyMech ? 6.8 : 7.2,
-        maxHp: Math.round((isHeavyMech ? 240 : 175) * hpScale),
-        isElite: true,
-        scoreValue: isHeavyMech ? 580 : 450,
-        supportValue: isHeavyMech ? 12 : 10,
-        contactDamage: tier <= 2 ? 20 : 28 + tier * 4,
-        scale: isHeavyMech ? 1.55 : 1.35,
-        attackCooldown: tier <= 2 ? 1.9 : 1.4,
-      });
-      if (dualSide) {
-        for (const ox of [-2.9, 2.9]) {
+      // 大盾の大鬼武者（165m以降解禁・未強化にとって壁になるエリート）
+      const allowHeavy = distance >= 165 || tier >= 2;
+      if (allowHeavy) {
+        const isHeavyMech = rng.next() < 0.5;
+        this.spawnEnemy({
+          kind: isHeavyMech ? 'mech' : 'tank',
+          x: laneCenter,
+          z: -57,
+          vz: isHeavyMech ? 7.2 : 7.6,
+          maxHp: Math.round((isHeavyMech ? 240 : 175) * hpScale),
+          isElite: true,
+          scoreValue: isHeavyMech ? 580 : 450,
+          supportValue: isHeavyMech ? 12 : 10,
+          contactDamage: 24 + tier * 4,
+          scale: isHeavyMech ? 1.5 : 1.32,
+          attackCooldown: 1.45,
+        });
+        if (dualSide) {
+          for (const ox of [-2.9, 2.9]) {
+            this.spawnEnemy({
+              kind: 'robot',
+              x: ox,
+              z: -58,
+              vz: 8.2,
+              maxHp: Math.round(28 * hpScale),
+              scoreValue: 120,
+              supportValue: 2.8,
+              contactDamage: 16,
+            });
+          }
+        }
+      } else {
+        for (const ox of [-2.4, 0, 2.4]) {
           this.spawnEnemy({
             kind: 'robot',
             x: ox,
-            z: -58,
-            vz: 7.5,
-            maxHp: Math.round(28 * hpScale),
+            z: -56,
+            vz: 8.4,
+            maxHp: Math.round(24 * hpScale),
             scoreValue: 120,
-            supportValue: 2.8,
+            supportValue: 3.2,
             contactDamage: 16,
           });
         }
       }
     }
 
-    // 赤い火薬樽（破壊で爆発）
+    // 赤い火薬樽
     if (rng.next() < 0.25) {
-      const barrelCount = tier >= 2 && rng.next() < 0.4 ? 2 : 1;
-      for (let b = 0; b < barrelCount; b++) {
-        this.spawnEnemy({
-          kind: 'barrel',
-          x: Math.max(-4.1, Math.min(4.1, laneCenter + (b === 0 ? 0.55 : -1.45))),
-          z: -54.5 - b * 2.1,
-          vz: 7.8,
-          maxHp: Math.round((tier === 1 ? 22 : 32) * hpScale),
-          scoreValue: 180,
-          supportValue: 5.5,
-          contactDamage: 10,
-          scale: 1.05,
-        });
-      }
+      this.spawnEnemy({
+        kind: 'barrel',
+        x: Math.max(-4.1, Math.min(4.1, laneCenter + 0.55)),
+        z: -54.5,
+        vz: 7.8,
+        maxHp: Math.round(22 * hpScale),
+        scoreValue: 180,
+        supportValue: 5.5,
+        contactDamage: 10,
+        scale: 1.05,
+      });
     }
 
-    // 青い紋の付いた金色の兵糧箱（破壊で体力/大鎧補給）
-    if (rng.next() < 0.22) {
+    // 兵糧箱
+    if (rng.next() < 0.20) {
       this.spawnEnemy({
         kind: 'supply_box',
         x: rng.next() < 0.5 ? -3.1 : 3.1,
         z: -53.5,
         vz: 7.8,
-        maxHp: Math.round((tier === 1 ? 20 : 30) * hpScale),
+        maxHp: Math.round(22 * hpScale),
         scoreValue: 220,
         supportValue: 6.0,
         contactDamage: 0,
@@ -446,15 +564,15 @@ export class EncounterSystem {
   private spawnRandomEncounter(tier: number, rng: SeededRandom): void {
     const roll = rng.next();
     if (tier >= 6 && roll < 0.35) {
-      // 小ボス・シールドブレイク（金色マーク0.5秒横位置照準でシールド粉砕）
       this.spawnEnemy({
         kind: 'miniboss',
         x: rng.next() < 0.5 ? -2.1 : 2.1,
         z: -62,
         vz: 3.8,
-        maxHp: Math.round(280 * (1 + tier * 0.25)),
+        maxHp: Math.round(300 * (1 + tier * 0.25)),
         isElite: true,
         shielded: true,
+        guaranteeChest: true,
         scoreValue: 850,
         supportValue: 16,
         contactDamage: 28 + tier * 2,
@@ -463,8 +581,7 @@ export class EncounterSystem {
       return;
     }
 
-    if (roll < 0.65) {
-      // 補給エアドロップ（金色円滞在）
+    if (roll < 0.68) {
       this.nodes.push({
         id: this.nextNodeId++,
         kind: 'supply_circle',
@@ -475,7 +592,7 @@ export class EncounterSystem {
         progress: 0,
         duration: 8.0,
         elapsed: 0,
-        label: '補給エアドロップ',
+        label: '兵糧投下陣',
       });
       return;
     }
@@ -500,7 +617,7 @@ export class EncounterSystem {
           progress: 0,
           duration: 6.5,
           elapsed: 0,
-          label: 'チェイススポット',
+          label: '霊光追従陣',
         });
       } else if (ch === 'decode_pad') {
         this.nodes.push({
@@ -514,7 +631,7 @@ export class EncounterSystem {
           progress: 0,
           duration: 6.0,
           elapsed: 0,
-          label: 'ハッキングパッド',
+          label: '封印解除陣',
         });
       } else if (ch === 'dual_supply') {
         this.nodes.push(
@@ -529,7 +646,7 @@ export class EncounterSystem {
             progress: 0,
             duration: 8.0,
             elapsed: 0,
-            label: 'ダブル補給',
+            label: '双陣兵糧',
           },
           {
             id: this.nextNodeId++,
@@ -542,7 +659,7 @@ export class EncounterSystem {
             progress: 0,
             duration: 8.0,
             elapsed: 0,
-            label: 'ダブル補給',
+            label: '双陣兵糧',
           }
         );
       } else {
@@ -557,7 +674,7 @@ export class EncounterSystem {
           progress: 0,
           duration: 6.5,
           elapsed: 0,
-          label: 'クイックスイッチ',
+          label: '迅雷切替陣',
           targetSwitchSide: 'right',
           switchCount: 0,
         });
@@ -571,7 +688,8 @@ export class EncounterSystem {
     tier: number,
     scrollSpeed: number,
     enemySpeedMul: number = 1.0,
-    distance: number = 0
+    distance: number = 0,
+    magnetRangeMul: number = 1.0
   ): EncounterUpdateOutcome {
     const outcome: EncounterUpdateOutcome = {
       leakedEnemies: [],
@@ -597,9 +715,8 @@ export class EncounterSystem {
         if (enemy.slowTimer <= 0) enemy.slowRatio = 0;
       }
 
-      // 中ボス・シールドブレイク判定（横位置照準 0.5秒でシールド破壊）
       if (enemy.kind === 'miniboss' && enemy.shielded) {
-        outcome.activePrompt = '横移動でゴールドマークを0.5秒ロックオン → シールド破壊!';
+        outcome.activePrompt = '横移動で黄金印を0.5秒照準 → 結界破壊!';
         if (Math.abs(playerX - enemy.x) <= 1.2) {
           enemy.shieldBreakHold += dt;
           if (enemy.shieldBreakHold >= 0.5) {
@@ -617,11 +734,8 @@ export class EncounterSystem {
       if (enemy.kind === 'golden_drone') {
         enemy.escapeTimer = (enemy.escapeTimer ?? 9.5) - dt;
         if (enemy.escapeTimer <= 0) {
-          // 逃走タイムアウト：高速で後方へ飛び去る
           enemy.z -= 24 * dt;
-          if (enemy.z < -68) {
-            continue;
-          }
+          if (enemy.z < -68) continue;
         } else {
           if (enemy.z < -20) {
             enemy.z = Math.min(-18.5, enemy.z + enemy.vz * speedScale * dt);
@@ -634,30 +748,46 @@ export class EncounterSystem {
           );
           if (Math.abs(enemy.x) >= 4.2) enemy.vx *= -1;
         }
-        if (enemy.hp > 0) {
-          survivingEnemies.push(enemy);
-        }
+        if (enemy.hp > 0) survivingEnemies.push(enemy);
         continue;
+      }
+
+      // 影忍び：一定間隔で自機寄りor逆レーンへ瞬間移動して距離を詰める
+      if (enemy.kind === 'ninja' && enemy.z < -6 && enemy.z > -45) {
+        enemy.teleportCooldown = (enemy.teleportCooldown ?? 1.8) - dt;
+        if (enemy.teleportCooldown <= 0) {
+          enemy.teleportCooldown = 1.9;
+          const shift = enemy.x < playerX ? 1.85 : -1.85;
+          enemy.x = Math.max(-4.1, Math.min(4.1, enemy.x + shift));
+          enemy.z = Math.min(-3.5, enemy.z + 4.2);
+          enemy.hitFlash = 0.6;
+        }
       }
 
       if (enemy.kind === 'spider') {
         enemy.x = Math.max(
           -4.4,
-          Math.min(4.4, enemy.baseX + Math.sin(enemy.age * 6.5 + enemy.id) * 1.1)
+          Math.min(4.4, enemy.baseX + Math.sin(enemy.age * 6.5 + enemy.id) * 1.15)
         );
+      } else if (enemy.kind === 'lantern') {
+        enemy.x = Math.max(
+          -4.4,
+          Math.min(4.4, enemy.x + enemy.vx * speedScale * dt + Math.sin(enemy.age * 4.2 + enemy.id) * 0.9 * dt)
+        );
+        if (Math.abs(enemy.x) >= 4.35) enemy.vx *= -1;
       } else {
         enemy.x = Math.max(-4.5, Math.min(4.5, enemy.x + enemy.vx * speedScale * dt));
         if (Math.abs(enemy.x) >= 4.45) enemy.vx *= -1;
       }
       enemy.z += enemy.vz * speedScale * dt;
 
-      // 200m以降の妖弓兵（drone/robot）や大鬼武者による赤エリア火矢射撃
+      // 遠距離赤帯攻撃（140m〜の妖弓兵・赤鬼・大鬼武者）
       const canShoot =
         enemy.kind === 'drone' ||
         enemy.kind === 'tank' ||
         enemy.kind === 'mech' ||
         enemy.kind === 'miniboss' ||
-        (enemy.kind === 'robot' && (distance >= 200 || tier >= 2));
+        (enemy.kind === 'robot' && (distance >= 140 || tier >= 2));
       if (
         canShoot &&
         enemy.z >= -42 &&
@@ -666,30 +796,30 @@ export class EncounterSystem {
       ) {
         enemy.attackCooldown -= dt;
         if (enemy.attackCooldown <= 0) {
-          enemy.attackCooldown = enemy.isElite ? 2.5 : 3.2;
+          enemy.attackCooldown = enemy.isElite ? 2.1 : 2.75;
           outcome.enemyAttacks.push({
             fromX: enemy.x,
             fromY: enemy.y + 0.9 * enemy.scale,
             fromZ: enemy.z,
             targetX: Math.max(-4.1, Math.min(4.1, playerX)),
             targetZ: 0,
-            radius: enemy.isElite ? 1.8 : 1.55,
+            radius: enemy.isElite ? 1.85 : 1.55,
             countdown: enemy.isElite
               ? tier <= 2
-                ? 1.75
-                : 1.35
+                ? 1.55
+                : 1.25
               : tier <= 2
-                ? 1.75
-                : 1.4,
+                ? 1.65
+                : 1.35,
             damage:
-              (enemy.isElite ? (tier <= 2 ? 18 : 22) : tier <= 2 ? 14 : 17) +
+              (enemy.isElite ? 22 : 16) +
               (tier - 1) * 3,
             armorPiercing: tier >= 2 && enemy.isElite,
           });
         }
       }
 
-      // 自機中心点接触判定（兵糧箱は接触ダメージなし）
+      // 自機中心点接触判定
       if (
         enemy.kind !== 'supply_box' &&
         Math.abs(enemy.z) <= 0.85 &&
@@ -702,7 +832,7 @@ export class EncounterSystem {
         continue;
       }
 
-      // ライン抜け判定（z=+2.6 通過で左右陣漏れ加算、丸太・火薬樽・兵糧箱は除外）
+      // ライン抜け判定
       if (enemy.z >= 2.6) {
         if (enemy.kind !== 'barricade' && enemy.kind !== 'barrel' && enemy.kind !== 'supply_box') {
           outcome.leakedEnemies.push({
@@ -719,15 +849,24 @@ export class EncounterSystem {
     }
     this.enemies = survivingEnemies;
 
-    // 途中遭遇ノード・宝箱更新
+    // 途中遭遇ノード・千両箱更新（マグネット吸引対応）
+    const chestMagnetRadius = 2.65 * Math.max(1, magnetRangeMul);
     const survivingNodes: ActiveEncounterNode[] = [];
     for (const node of this.nodes) {
       node.elapsed += dt;
 
       if (node.kind === 'chest') {
-        node.z += Math.max(3.5, scrollSpeed * 0.45) * dt;
-        // ボス宝箱は自動吸引レンジ広め（またはZ=0通過で拾取）
-        if (Math.abs(node.x - playerX) <= node.radius && Math.abs(node.z) <= 1.8) {
+        const dist = Math.hypot(playerX - node.x, node.z);
+        if (dist <= chestMagnetRadius) {
+          const dx = playerX - node.x;
+          const dz = -node.z;
+          const len = Math.max(0.01, Math.hypot(dx, dz));
+          node.x += (dx / len) * 16 * dt;
+          node.z += (dz / len) * 16 * dt;
+        } else {
+          node.z += Math.max(3.8, scrollSpeed * 0.48) * dt;
+        }
+        if (Math.abs(node.x - playerX) <= 1.2 && Math.abs(node.z) <= 1.45) {
           outcome.chestPicked = true;
           continue;
         }
@@ -736,11 +875,10 @@ export class EncounterSystem {
       }
 
       if (node.kind === 'light_circle') {
-        // プレイヤー横で左右往復する光円
         node.z = Math.min(-0.4, node.z + 5.5 * dt);
         node.x += node.vx * dt;
         if (node.x > 3.5 || node.x < -3.5) node.vx *= -1;
-        outcome.activePrompt = '光るスポットに追従してエネルギーチャージ!';
+        outcome.activePrompt = '霊光円に追従して充填!';
         if (Math.abs(playerX - node.x) <= node.radius && Math.abs(node.z) <= 2.2) {
           node.progress = Math.min(1, node.progress + dt / 1.4);
           if (node.progress >= 1) {
@@ -757,7 +895,7 @@ export class EncounterSystem {
         node.z = -1.2;
         const targetX = node.targetSwitchSide === 'right' ? 2.4 : -2.4;
         node.x = targetX;
-        outcome.activePrompt = `高速スイッチ (${node.switchCount ?? 0}/3)`;
+        outcome.activePrompt = `迅雷切替 (${node.switchCount ?? 0}/3)`;
         if (Math.abs(playerX - targetX) <= 1.35) {
           node.switchCount = (node.switchCount ?? 0) + 1;
           node.progress = (node.switchCount ?? 0) / 3;
@@ -772,7 +910,6 @@ export class EncounterSystem {
         continue;
       }
 
-      // 補給円・解読パッド
       node.z += scrollSpeed * 0.68 * dt;
       if (Math.abs(node.z) <= 1.9 && Math.abs(playerX - node.x) <= node.radius) {
         node.progress = Math.min(1, node.progress + dt / 0.45);

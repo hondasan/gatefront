@@ -96,10 +96,10 @@ describe('RendererBridge fallback safety', () => {
     expect(errSpy).toHaveBeenCalled();
   });
 
-  it('SpriteAtlas はヘッドレス環境でも全23種スプライトのフォールバックテクスチャを例外なく返す', () => {
+  it('SpriteAtlas はヘッドレス環境でも全49種スプライトのフォールバックテクスチャを例外なく返す', () => {
     const atlas = new SpriteAtlas('./');
     expect(() => atlas.preloadAll()).not.toThrow();
-    expect(ALL_SPRITE_KEYS).toHaveLength(23);
+    expect(ALL_SPRITE_KEYS).toHaveLength(49);
     for (const key of ALL_SPRITE_KEYS) {
       expect(atlas.getTexture(key)).toBeTruthy();
       expect(atlas.getAspect(key)).toBeGreaterThan(0);

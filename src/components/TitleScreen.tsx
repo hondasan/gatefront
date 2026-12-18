@@ -6,15 +6,19 @@ import {
   RotateCcw,
   Settings,
   Shield,
+  Sparkles,
   Trophy,
   Volume2,
   VolumeX,
   Wrench,
 } from 'lucide-react';
 import { useState } from 'react';
+import { hasAnyAffordableUpgrade } from '../game/data/baseUpgrades';
 import { EQUIPMENT_LIST } from '../game/data/equipment';
+import { SENGOKU_WEAPON_MAP } from '../game/data/sengokuWeapons';
 import { gameEngine } from '../game/engine/GameEngine';
 import { gameStore, useGameStore } from '../store/useGameStore';
+import { KobanIcon, SengokuWeaponIcon } from './EquipmentIcons';
 
 export function TitleScreen() {
   const save = useGameStore((s) => s.save);
@@ -25,6 +29,8 @@ export function TitleScreen() {
   const leftCol = top10.slice(0, 5);
   const rightCol = top10.slice(5, 10);
   const hasSnapshot = Boolean(save.activeRunSnapshot);
+  const canUpgrade = hasAnyAffordableUpgrade(save);
+  const startWeapon = SENGOKU_WEAPON_MAP[save.selectedStartWeapon] ?? SENGOKU_WEAPON_MAP.weapon_katana_soyo;
 
   const handleSaveName = () => {
     gameStore.updateNickname(nameInput);
@@ -109,8 +115,9 @@ export function TitleScreen() {
                 {save.profile.nickname}
               </button>
             )}
-            <div className="text-[11px] font-bold text-amber-300 sm:text-xs">
-              ★ {save.profile.points.toLocaleString()} ポイント
+            <div className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 sm:text-xs">
+              <KobanIcon className="h-3.5 w-3.5" />
+              <span>{save.profile.points.toLocaleString()} 両（小判）</span>
             </div>
           </div>
         </div>
@@ -177,8 +184,9 @@ export function TitleScreen() {
 
           {/* メインCTA + サブ導線 */}
           <div className="flex w-full max-w-[300px] flex-col items-center gap-2 pt-1 md:items-stretch">
-            <div className="hud-tag-trap border-t border-amber-400/60 bg-slate-950/90 px-4 py-0.5 text-[10px] font-black tracking-widest text-amber-200">
-              無窮ノ戦線 · 単騎出陣
+            <div className="hud-tag-trap flex items-center gap-1.5 border-t border-amber-400/60 bg-slate-950/90 px-3 py-0.5 text-[10px] font-black tracking-wider text-amber-200">
+              <SengokuWeaponIcon weaponId={startWeapon.id} className="h-3.5 w-3.5" />
+              <span>初期武器：{startWeapon.name}</span>
             </div>
 
             <button
@@ -230,10 +238,18 @@ export function TitleScreen() {
                   gameEngine.audio.playClick();
                   gameStore.setModal('baseUpgrade');
                 }}
-                className="hud-panel flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-black text-amber-100 transition hover:border-amber-300 hover:bg-slate-800/90 sm:text-sm"
+                className={`hud-panel relative flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-black text-amber-100 transition hover:border-amber-300 hover:bg-slate-800/90 sm:text-sm ${
+                  canUpgrade ? 'border-amber-300/85 shadow-[0_0_16px_rgba(251,191,36,0.35)]' : ''
+                }`}
               >
                 <Wrench className="h-4 w-4 text-amber-300" />
                 <span>本陣強化</span>
+                {canUpgrade && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-1.5 py-0.5 text-[9px] font-black text-stone-950 animate-pulse">
+                    <Sparkles className="h-2.5 w-2.5" />
+                    可能
+                  </span>
+                )}
               </button>
             </div>
           </div>
