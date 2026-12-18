@@ -142,10 +142,145 @@ export function SengokuWeaponIcon({
           <polygon points="18,9 20,14 25,14 21,17 22.5,22 18,19 13.5,22 15,17 11,14 16,14" fill="#ef4444" />
         </svg>
       );
+    case 'weapon_odachi':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M5 31 Q18 16 32 4 Q27 21 9 32 Z" fill="#bae6fd" stroke="#0284c7" strokeWidth="1.4" />
+          <line x1="6" y1="25" x2="12" y2="30" stroke="#facc15" strokeWidth="2.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'weapon_horokudama':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="17" cy="21" r="10" fill="#1e293b" stroke="#dc2626" strokeWidth="1.8" />
+          <circle cx="17" cy="21" r="4" fill="#dc2626" stroke="#fde047" strokeWidth="1" />
+          <path d="M21 12 Q25 8 28 7" stroke="#fde047" strokeWidth="2" fill="none" />
+          <circle cx="29" cy="7" r="3" fill="#fb923c" />
+        </svg>
+      );
+    case 'weapon_tessen':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M8 27 L18 30 L28 27 L32 14 Q18 6 4 14 Z" fill="#5eead4" stroke="#0f766e" strokeWidth="1.4" />
+          <line x1="18" y1="29" x2="10" y2="12" stroke="#1e293b" strokeWidth="1.2" />
+          <line x1="18" y1="29" x2="18" y2="10" stroke="#1e293b" strokeWidth="1.2" />
+          <line x1="18" y1="29" x2="26" y2="12" stroke="#1e293b" strokeWidth="1.2" />
+        </svg>
+      );
+    case 'weapon_curse_flute':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="18" cy="18" r="12" fill="none" stroke="#c084fc" strokeWidth="2" strokeDasharray="4 2" />
+          <line x1="7" y1="27" x2="29" y2="9" stroke="#4c1d95" strokeWidth="4" strokeLinecap="round" />
+          <circle cx="13" cy="22" r="1.4" fill="#f0abfc" />
+          <circle cx="18" cy="18" r="1.4" fill="#f0abfc" />
+          <circle cx="23" cy="14" r="1.4" fill="#f0abfc" />
+        </svg>
+      );
+    case 'weapon_kasha_wheel':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="18" cy="18" r="10.5" fill="none" stroke="#f97316" strokeWidth="3.2" />
+          <circle cx="18" cy="18" r="3.5" fill="#fde047" stroke="#b91c1c" strokeWidth="1.2" />
+          <line x1="8" y1="18" x2="28" y2="18" stroke="#7c2d12" strokeWidth="1.8" />
+          <line x1="18" y1="8" x2="18" y2="28" stroke="#7c2d12" strokeWidth="1.8" />
+        </svg>
+      );
+    case 'weapon_kagura_bell':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="18" cy="12" r="5" fill="#fde047" stroke="#b45309" strokeWidth="1.3" />
+          <circle cx="12" cy="20" r="4.5" fill="#fde047" stroke="#b45309" strokeWidth="1.3" />
+          <circle cx="24" cy="20" r="4.5" fill="#fde047" stroke="#b45309" strokeWidth="1.3" />
+          <line x1="18" y1="22" x2="18" y2="31" stroke="#dc2626" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
           <ellipse cx="18" cy="18" rx="9" ry="12" fill="#facc15" stroke="#78350f" strokeWidth="1.5" />
+        </svg>
+      );
+  }
+}
+
+export function RelicIcon({
+  relicId,
+  className = 'h-6 w-6',
+}: {
+  relicId: string;
+  className?: string;
+}) {
+  switch (relicId) {
+    case 'relic_magatama':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M21 6 C12 6 8 14 11 22 C14 29 22 30 25 25 C22 25 19 22 20 18 C21 15 26 14 25 9 Z" fill="#38bdf8" stroke="#0c4a6e" strokeWidth="1.5" />
+          <circle cx="17" cy="12" r="2.2" fill="#e0f2fe" />
+        </svg>
+      );
+    case 'relic_tengu_fan':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M18 5 L28 16 L24 25 L12 25 L8 16 Z" fill="#10b981" stroke="#064e3b" strokeWidth="1.5" />
+          <line x1="18" y1="25" x2="18" y2="32" stroke="#b45309" strokeWidth="3" />
+        </svg>
+      );
+    case 'relic_fox_mask':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <polygon points="8,8 14,14 22,14 28,8 27,22 18,30 9,22" fill="#f8fafc" stroke="#be123c" strokeWidth="1.5" />
+          <line x1="12" y1="18" x2="16" y2="20" stroke="#e11d48" strokeWidth="2" />
+          <line x1="24" y1="18" x2="20" y2="20" stroke="#e11d48" strokeWidth="2" />
+        </svg>
+      );
+    case 'relic_thunder_drum':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="18" cy="18" r="11" fill="#fde047" stroke="#9a3412" strokeWidth="2" />
+          <circle cx="18" cy="12" r="2.5" fill="#0f172a" />
+          <circle cx="13" cy="22" r="2.5" fill="#0f172a" />
+          <circle cx="23" cy="22" r="2.5" fill="#0f172a" />
+        </svg>
+      );
+    case 'relic_prayer_beads':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+            const a = (i * Math.PI * 2) / 8;
+            return (
+              <circle
+                key={i}
+                cx={18 + Math.cos(a) * 10}
+                cy={18 + Math.sin(a) * 10}
+                r="3.2"
+                fill={i % 2 === 0 ? '#fbbf24' : '#f97316'}
+                stroke="#451a03"
+                strokeWidth="1"
+              />
+            );
+          })}
+        </svg>
+      );
+    case 'relic_demon_horn':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M13 28 Q9 16 10 6 Q16 14 17 26 Z" fill="#f97316" stroke="#7c2d12" strokeWidth="1.4" />
+          <path d="M23 28 Q27 16 26 6 Q20 14 19 26 Z" fill="#f97316" stroke="#7c2d12" strokeWidth="1.4" />
+        </svg>
+      );
+    case 'relic_spirit_bell':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M18 6 C11 6 9 16 8 24 L28 24 C27 16 25 6 18 6 Z" fill="#c084fc" stroke="#4c1d95" strokeWidth="1.5" />
+          <circle cx="18" cy="27" r="2.8" fill="#fde047" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="9" y="7" width="18" height="22" rx="3" fill="#fef3c7" stroke="#dc2626" strokeWidth="1.6" />
+          <circle cx="18" cy="18" r="4" fill="#ef4444" />
         </svg>
       );
   }

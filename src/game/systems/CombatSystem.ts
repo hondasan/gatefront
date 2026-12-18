@@ -1,5 +1,7 @@
 import { EQUIPMENT_MAP } from '../data/equipment';
+import { MAX_EQUIPPED_RELICS, MAX_RELIC_LEVEL, RELIC_MAP } from '../data/relics';
 import {
+  ARMORY_MASTERY_DAMAGE_BONUS,
   MAX_EQUIPPED_SENGOKU_WEAPONS,
   MAX_WEAPON_LEVEL,
   SENGOKU_WEAPON_MAP,
@@ -7,6 +9,7 @@ import {
 import type {
   BulletSnapshotItem,
   BulletSpriteKind,
+  EquippedRelic,
   EquippedSengokuWeapon,
   FloatingTextEvent,
   HitCrossEvent,
@@ -15,6 +18,7 @@ import type {
   LightningArcEvent,
   OrbitalLaserSnapshot,
   ParticleBurstEvent,
+  RelicId,
   SengokuWeaponId,
   ShockwaveEvent,
 } from '../data/types';
@@ -57,6 +61,12 @@ export interface ActiveBullet {
   spinSpeed?: number;
   ricochetLeft?: number;
   gateBonusMul?: number;
+  wallBounceLeft?: number;
+  clusterBombs?: number;
+  appliesVuln?: boolean;
+  knockbackAdd?: number;
+  hitSoundKind?: 'slash' | 'impact' | 'explode' | 'crit';
+  isAwakenedShot?: boolean;
   flightTime: number;
 }
 
@@ -84,12 +94,16 @@ export interface CombatUpdateOutcome {
   killedMysteryRewardElites: Array<{ x: number; z: number }>;
   killedSupplyBoxes: Array<{ x: number; z: number }>;
   lanternPlayerHits: Array<{ damage: number }>;
+  icePoolSpawns: Array<{ x: number; z: number }>;
   lightningArcs: LightningArcEvent[];
   lightningTriggered: boolean;
   missilesLaunched: number;
   orbitalLaserFired: boolean;
   healFromMedic: number;
+  healFromKagura: number;
   armorFromRegen: number;
+  hitSounds: Array<'slash' | 'impact' | 'explode' | 'crit'>;
+  heavyHitTriggered: boolean;
 }
 
 interface ActiveHomingMissile {
@@ -144,6 +158,9 @@ export class CombatSystem {
   equippedWeapons: EquippedSengokuWeapon[] = [
     { id: 'weapon_katana_soyo', level: 1, awakened: false },
   ];
+  equippedRelics: EquippedRelic[] = [];
+  private unlockedWeaponIds = new Set<SengokuWeaponId>(['weapon_katana_soyo']);
+  private relicRegenTimer = 0;
   private weaponCooldowns = new Map<SengokuWeaponId, number>();
   private orbitPhase = 0;
   private naginataHitCooldowns = new Map<number, number>();
@@ -181,12 +198,18 @@ export class CombatSystem {
 
   reset(
     soldiersCount = 0,
-    startWeaponId: SengokuWeaponId = 'weapon_katana_soyo'
+    startWeaponId: SengokuWeaponId = 'weapon_katana_soyo',
+    unlockedWeapons?: SengokuWeaponId[]
   ): void {
     this.bullets = [];
     this.activeMissiles = [];
     this.activeOrbitalLasers = [];
     this.equippedWeapons = [{ id: startWeaponId, level: 1, awakened: false }];
+    this.equippedRelics = [];
+    this.unlockedWeaponIds = new Set<SengokuWeaponId>(
+      unlockedWeapons && unlockedWeapons.length > 0 ? unlockedWeapons : [startWeaponId]
+    );
+    this.relicRegenTimer = 0;
     this.weaponCooldowns.clear();
     this.orbitPhase = 0;
     this.naginataHitCooldowns.clear();
@@ -243,6 +266,76 @@ export class CombatSystem {
     return { kind: 'weapon_awaken', level: fallback.level, awakened: true };
   }
 
+  equipOrUpgradeRelic(relicId: RelicId): {
+    kind: 'relic_new' | 'relic_level';
+    level: number;
+  } {
+    const existing = this.equippedRelics.find((r) => r.id === relicId);
+    if (existing) {
+      existing.level = Math.min(MAX_RELIC_LEVEL, existing.level + 1);
+      return { kind: 'relic_level', level: existing.level };
+    }
+    if (this.equippedRelics.length < MAX_EQUIPPED_RELICS) {
+      this.equippedRelics.push({ id: relicId, level: 1 });
+      return { kind: 'relic_new', level: 1 };
+    }
+    const lowest = [...this.equippedRelics].sort((a, b) => a.level - b.level)[0];
+    lowest.level = Math.min(MAX_RELIC_LEVEL, lowest.level + 1);
+    return { kind: 'relic_level', level: lowest.level };
+  }
+
+  hasRelic(relicId: RelicId): boolean {
+    return this.equippedRelics.some((r) => r.id === relicId);
+  }
+
+  getRelicTotals() {
+    let damagePct = 0;
+    let fireRatePct = 0;
+    let critPct = 0;
+    let critDmgPct = 0;
+    let areaScalePct = 0;
+    let pierceBonus = 0;
+    let kobanPct = 0;
+    let moveSpeedPct = 0;
+    let dodgeGraceSec = 0;
+    let supportChargePct = 0;
+    let hpRegenPerSec = 0;
+    let explosionDotPct = 0;
+
+    for (const slot of this.equippedRelics) {
+      const def = RELIC_MAP[slot.id];
+      if (!def) continue;
+      const lv = slot.level;
+      if (def.perLevel.damagePct) damagePct += def.perLevel.damagePct * lv;
+      if (def.perLevel.fireRatePct) fireRatePct += def.perLevel.fireRatePct * lv;
+      if (def.perLevel.critPct) critPct += def.perLevel.critPct * lv;
+      if (def.perLevel.critDmgPct) critDmgPct += def.perLevel.critDmgPct * lv;
+      if (def.perLevel.areaScalePct) areaScalePct += def.perLevel.areaScalePct * lv;
+      if (def.perLevel.pierceBonusEvery2Lv) pierceBonus += Math.floor(lv / 2);
+      if (def.perLevel.kobanPct) kobanPct += def.perLevel.kobanPct * lv;
+      if (def.perLevel.moveSpeedPct) moveSpeedPct += def.perLevel.moveSpeedPct * lv;
+      if (def.perLevel.dodgeGraceSec) dodgeGraceSec += def.perLevel.dodgeGraceSec * lv;
+      if (def.perLevel.supportChargePct) supportChargePct += def.perLevel.supportChargePct * lv;
+      if (def.perLevel.hpRegenPerSec) hpRegenPerSec += def.perLevel.hpRegenPerSec * lv;
+      if (def.perLevel.explosionDotPct) explosionDotPct += def.perLevel.explosionDotPct * lv;
+    }
+
+    return {
+      damagePct,
+      fireRatePct,
+      critPct,
+      critDmgPct,
+      areaScalePct,
+      pierceBonus,
+      kobanPct,
+      moveSpeedPct,
+      dodgeGraceSec,
+      supportChargePct,
+      hpRegenPerSec,
+      explosionDotPct,
+    };
+  }
+
   addSoldiers(delta: number): void {
     this.soldiersCount = Math.max(0, Math.min(this.maxSoldiers, this.soldiersCount + delta));
   }
@@ -257,7 +350,7 @@ export class CombatSystem {
   getVisualSquad(
     playerX: number,
     soldierTypeId: string,
-    captainEvolutionTier: 0 | 1 | 2 | 3 = 0
+    captainEvolutionTier: number = 0
   ): Array<{ x: number; z: number; rank: number; typeId: string; tier: 'normal' | 'elite' | 'mech' }> {
     const total = Math.min(this.maxSoldiers, this.soldiersCount);
     if (total <= 0) return [];
@@ -266,7 +359,7 @@ export class CombatSystem {
     const eliteCount = total >= 24 ? 12 : total >= 12 ? 6 : 0;
     const normalCount = Math.max(0, total - eliteCount);
 
-    const clearance = [0, 0.3, 0.6, 0.9][captainEvolutionTier] ?? 0;
+    const clearance = Math.min(11, Math.max(0, captainEvolutionTier)) * 0.095;
     const rank = this.getSoldierRank().rank;
     const list: Array<{
       x: number;
@@ -357,9 +450,11 @@ export class CombatSystem {
     const leadDef = EQUIPMENT_MAP[leadId];
     const leadLv = upgrades.state.equipmentLevels[leadId] ?? 1;
 
+    const relicTotals = this.getRelicTotals();
+
     let dmgMul =
       (params.baseDamagePct / 100) *
-      (1 + (params.bonusDamagePct + (params.mutatorDamagePct ?? 0)) / 100) *
+      (1 + (params.bonusDamagePct + (params.mutatorDamagePct ?? 0) + relicTotals.damagePct) / 100) *
       (leadDef?.combatParams.damageMul ?? 1.0) *
       (1 + (leadLv - 1) * 0.14);
 
@@ -369,7 +464,7 @@ export class CombatSystem {
     }
 
     let fireRateMul =
-      (1 + (params.bonusFireRatePct + (params.mutatorFireRatePct ?? 0)) / 100) *
+      (1 + (params.bonusFireRatePct + (params.mutatorFireRatePct ?? 0) + relicTotals.fireRatePct) / 100) *
       (leadDef?.combatParams.fireRateMul ?? 1.0) *
       (1 + (leadLv - 1) * 0.04);
 
@@ -378,13 +473,14 @@ export class CombatSystem {
       0.05 +
       (leadDef?.combatParams.critBonus ?? 0) +
       (params.mutatorCritBonus ?? 0) +
-      (params.baseCritBonus ?? 0);
+      (params.baseCritBonus ?? 0) +
+      relicTotals.critPct / 100;
     let damageReduceRatio = 0;
-    let moveSpeedMul = 1.0;
-    let dodgeGraceBonus = 0;
+    let moveSpeedMul = 1.0 + relicTotals.moveSpeedPct / 100;
+    let dodgeGraceBonus = relicTotals.dodgeGraceSec;
     let subDamageMul = 1.0;
     let summonDamageMul = 1.0;
-    let supportChargeMul = 1.0;
+    let supportChargeMul = 1.0 + relicTotals.supportChargePct / 100;
     let pressureReliefMul = 1.0;
 
     // 弾種融合
@@ -474,12 +570,12 @@ export class CombatSystem {
     gateInvertSpeedMul: number,
     rng: SeededRandom,
     feverActive: boolean = false,
-    options?: { captainEvolutionTier?: 0 | 1 | 2 | 3; shogunWeaponMul?: number }
+    options?: { captainEvolutionTier?: number; shogunWeaponMul?: number }
   ): CombatUpdateOutcome {
-    const evoTier = options?.captainEvolutionTier ?? 0;
+    const evoTier = Math.max(0, Math.min(11, options?.captainEvolutionTier ?? 0));
     const shogunWeaponMul = options?.shogunWeaponMul ?? 1.0;
-    const captainScaleMult = [1.0, 1.22, 1.45, 1.7][evoTier] ?? 1.0;
-    const soldierClearance = [0, 0.3, 0.6, 0.9][evoTier] ?? 0;
+    const captainScaleMult = 1.0 + evoTier * 0.077;
+    const soldierClearance = evoTier * 0.095;
     this.ricochetSpawnedThisFrame = 0;
 
     const outcome: CombatUpdateOutcome = {
@@ -500,13 +596,26 @@ export class CombatSystem {
       killedMysteryRewardElites: [],
       killedSupplyBoxes: [],
       lanternPlayerHits: [],
+      icePoolSpawns: [],
       lightningArcs: [],
       lightningTriggered: false,
       missilesLaunched: 0,
       orbitalLaserFired: false,
       healFromMedic: 0,
+      healFromKagura: 0,
       armorFromRegen: 0,
+      hitSounds: [],
+      heavyHitTriggered: false,
     };
+
+    const relicTotals = this.getRelicTotals();
+    if (relicTotals.hpRegenPerSec > 0) {
+      this.relicRegenTimer += dt;
+      if (this.relicRegenTimer >= 2.0) {
+        this.relicRegenTimer -= 2.0;
+        outcome.healFromKagura += Math.max(1, Math.round(relicTotals.hpRegenPerSec * 2));
+      }
+    }
 
     if (this.comboTimer > 0) {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
@@ -815,6 +924,12 @@ export class CombatSystem {
       const stepZ = b.vz * dt;
       b.x += stepX;
       b.z += stepZ;
+      if (b.wallBounceLeft && b.wallBounceLeft > 0 && Math.abs(b.x) > 4.35) {
+        b.x = Math.sign(b.x) * 4.35;
+        b.vx = -b.vx;
+        b.wallBounceLeft -= 1;
+        b.hitIds.clear();
+      }
       b.remainingRange -= Math.hypot(stepX, stepZ);
       if (b.spinSpeed) {
         b.spinAngle = (b.spinAngle ?? 0) + b.spinSpeed * dt;
@@ -941,15 +1056,23 @@ export class CombatSystem {
             const res = bossSystem.applyDamage(b.x, b.damage, b.aoeRadius > 0);
             if (res.hit) {
               outcome.hits++;
-              if (res.partBroken) outcome.bossPartsBroken.push(res.partBroken);
-              if (b.isCrit && outcome.floatingTexts.length < 6) {
+              outcome.hitSounds.push(
+                b.isCrit ? 'crit' : b.hitSoundKind ?? 'impact'
+              );
+              if (res.partBroken) {
+                outcome.bossPartsBroken.push(res.partBroken);
+                outcome.heavyHitTriggered = true;
+              } else if (b.isCrit || b.isAwakenedShot) {
+                outcome.heavyHitTriggered = true;
+              }
+              if ((b.isCrit || outcome.hits <= 2) && outcome.floatingTexts.length < 12) {
                 outcome.floatingTexts.push({
                   x: b.x,
-                  y: 2.1,
+                  y: 2.05,
                   z: boss.z + 1.1,
-                  text: `${Math.round(b.damage)}!`,
-                  color: '#fb7185',
-                  scale: 1.2,
+                  text: b.isCrit ? `${Math.round(b.damage)}!` : `${Math.round(b.damage)}`,
+                  color: b.isCrit ? '#fb7185' : '#fef9c3',
+                  scale: b.isCrit ? 1.24 : 0.92,
                 });
               }
               outcome.particleBursts.push({
@@ -1146,7 +1269,13 @@ export class CombatSystem {
             outcome.lanternPlayerHits.push({ damage: 14 });
           }
         }
-        if (enemy.isElite && outcome.floatingTexts.length < 8) {
+        if (enemy.kind === 'ice_golem') {
+          outcome.icePoolSpawns.push({ x: enemy.x, z: enemy.z });
+        }
+        if (enemy.isElite) {
+          outcome.heavyHitTriggered = true;
+        }
+        if (enemy.isElite && outcome.floatingTexts.length < 14) {
           outcome.floatingTexts.push({
             x: enemy.x,
             y: 1.85,
@@ -1314,11 +1443,21 @@ export class CombatSystem {
       this.weaponCooldowns.set(slot.id, cd);
 
       const isCrit = rng.next() < stats.critChance;
-      const critMul = isCrit ? 1.85 : 1.0;
-      const lvDmgMul = 1 + (slot.level - 1) * 0.24 + (slot.awakened ? 0.5 : 0);
+      const relicTotals = this.getRelicTotals();
+      const critMul = isCrit ? 1.85 + relicTotals.critDmgPct / 100 : 1.0;
+      const masteryMul = this.unlockedWeaponIds.has(slot.id)
+        ? 1 + ARMORY_MASTERY_DAMAGE_BONUS
+        : 1.0;
+      const lvDmgMul = (1 + (slot.level - 1) * 0.24 + (slot.awakened ? 0.5 : 0)) * masteryMul;
       const dmg = baseDmg * def.baseDamageMul * lvDmgMul * critMul;
       const extraPellets = wIdx === 0 ? Math.max(0, stats.bulletsPerShot - 1) : Math.floor(Math.max(0, stats.bulletsPerShot - 1) / 3);
-      const sizeMul = (slot.awakened ? 1.25 : 1 + (slot.level - 1) * 0.06) * (shogunWeaponMul > 1.5 ? 1.35 : 1.0);
+      const areaMul = 1 + relicTotals.areaScalePct / 100;
+      const sizeMul =
+        (slot.awakened ? 1.25 : 1 + (slot.level - 1) * 0.06) *
+        (shogunWeaponMul > 1.5 ? 1.35 : 1.0) *
+        areaMul;
+      const relicPierce = relicTotals.pierceBonus;
+      const explosionMul = 1 + relicTotals.explosionDotPct / 100;
 
       if (slot.id === 'weapon_katana_soyo') {
         const count = (slot.awakened ? 2 : 1) + Math.min(5, extraPellets);
@@ -1635,7 +1774,8 @@ export class CombatSystem {
             damage: dmg,
             remainingRange: maxRange,
             maxRange,
-            pierceLeft: feverActive ? 99 : slot.awakened ? 2 : 0,
+            pierceLeft:
+              (feverActive ? 99 : slot.awakened ? 2 : 0) + relicPierce,
             color: '#fb7185',
             scale: 1.04 * sizeMul,
             hitWidthMul: 1.1,
@@ -1649,12 +1789,245 @@ export class CombatSystem {
             hasSplit: false,
             isSplitChild: false,
             isCrit,
+            hitSoundKind: 'slash',
+            isAwakenedShot: slot.awakened,
             spriteKind: 'weapon_ofuda',
             flightTime: 0,
           });
         }
         outcome.shotsFired++;
         outcome.mainWeaponFired = true;
+      } else if (slot.id === 'weapon_odachi') {
+        const count = slot.awakened ? 2 : 1;
+        for (let i = 0; i < count; i++) {
+          const zShift = i * 1.1;
+          this.pushBullet({
+            x: playerX,
+            y: 0.96,
+            z: -1.15 * captainScaleMult - zShift,
+            vx: Math.sin(baseAimRad) * 44,
+            vz: -Math.cos(baseAimRad) * 44,
+            damage: dmg,
+            remainingRange: maxRange * 0.95,
+            maxRange: maxRange * 0.95,
+            pierceLeft: feverActive || slot.awakened ? 99 : 5 + slot.level + relicPierce,
+            color: '#38bdf8',
+            scale: 1.85 * sizeMul,
+            hitWidthMul: 3.1 + slot.level * 0.18,
+            dotDps: 0,
+            isBeam: false,
+            aoeRadius: 0,
+            chainCount: 0,
+            homing: 0,
+            hasMolten: bulletTypes.includes('bullet_molten'),
+            hasFrost: bulletTypes.includes('bullet_frost'),
+            hasSplit: false,
+            isSplitChild: false,
+            isCrit,
+            knockbackAdd: 0.25,
+            hitSoundKind: 'slash',
+            isAwakenedShot: slot.awakened,
+            spriteKind: 'weapon_odachi',
+            flightTime: 0,
+          });
+        }
+        outcome.shotsFired++;
+        outcome.mainWeaponFired = true;
+      } else if (slot.id === 'weapon_horokudama') {
+        const count = (slot.awakened ? 2 : 1) + Math.min(2, extraPellets);
+        for (let i = 0; i < count; i++) {
+          const ang = baseAimRad + (count === 1 ? 0 : (i - (count - 1) / 2) * 0.18);
+          this.pushBullet({
+            x: playerX,
+            y: 1.15,
+            z: -0.9 * captainScaleMult,
+            vx: Math.sin(ang) * 32,
+            vz: -Math.cos(ang) * 32,
+            damage: dmg * explosionMul,
+            remainingRange: Math.min(maxRange, 28),
+            maxRange: Math.min(maxRange, 28),
+            pierceLeft: 0,
+            color: '#fb923c',
+            scale: 1.25 * sizeMul,
+            hitWidthMul: 1.35,
+            dotDps: (slot.awakened ? 32 : 14) * explosionMul,
+            isBeam: false,
+            aoeRadius: (2.6 + slot.level * 0.2) * areaMul,
+            clusterBombs: slot.awakened ? 5 : 3,
+            chainCount: 0,
+            homing: 0,
+            hasMolten: true,
+            hasFrost: false,
+            hasSplit: false,
+            isSplitChild: false,
+            spinAngle: 0,
+            spinSpeed: 8,
+            isCrit,
+            hitSoundKind: 'explode',
+            isAwakenedShot: slot.awakened,
+            spriteKind: 'weapon_horokudama',
+            flightTime: 0,
+          });
+        }
+        outcome.shotsFired++;
+        outcome.mainWeaponFired = true;
+      } else if (slot.id === 'weapon_tessen') {
+        const count = (slot.awakened ? 5 : 3) + Math.min(2, extraPellets);
+        const totalSpread = (slot.awakened ? 42 : 30) * (Math.PI / 180);
+        for (let i = 0; i < count; i++) {
+          const t = count === 1 ? 0 : i / (count - 1) - 0.5;
+          const ang = baseAimRad + t * totalSpread;
+          this.pushBullet({
+            x: playerX,
+            y: 0.92,
+            z: -1.0 * captainScaleMult,
+            vx: Math.sin(ang) * 56,
+            vz: -Math.cos(ang) * 56,
+            damage: dmg,
+            remainingRange: maxRange * 0.9,
+            maxRange: maxRange * 0.9,
+            pierceLeft: feverActive ? 99 : 2 + relicPierce + (slot.awakened ? 2 : 0),
+            color: '#2dd4bf',
+            scale: 1.2 * sizeMul,
+            hitWidthMul: 1.5,
+            dotDps: 0,
+            isBeam: false,
+            aoeRadius: 0,
+            chainCount: 0,
+            homing: 0,
+            hasMolten: false,
+            hasFrost: true,
+            hasSplit: false,
+            isSplitChild: false,
+            knockbackAdd: slot.awakened ? 0.85 : 0.55,
+            isCrit,
+            hitSoundKind: 'slash',
+            isAwakenedShot: slot.awakened,
+            spriteKind: 'weapon_tessen',
+            flightTime: 0,
+          });
+        }
+        outcome.shotsFired++;
+        outcome.mainWeaponFired = true;
+      } else if (slot.id === 'weapon_curse_flute') {
+        const ringCount = slot.awakened ? 2 : 1;
+        for (let i = 0; i < ringCount; i++) {
+          this.pushBullet({
+            x: playerX,
+            y: 0.85,
+            z: -1.2 * captainScaleMult - i * 1.4,
+            vx: 0,
+            vz: -36,
+            damage: dmg * explosionMul,
+            remainingRange: maxRange * 0.95,
+            maxRange: maxRange * 0.95,
+            pierceLeft: 99,
+            color: '#c084fc',
+            scale: 1.75 * sizeMul,
+            hitWidthMul: 2.55,
+            dotDps: (24 + slot.level * 5) * explosionMul,
+            isBeam: false,
+            aoeRadius: (2.0 + slot.level * 0.2) * areaMul,
+            appliesVuln: true,
+            chainCount: 0,
+            homing: 0,
+            hasMolten: false,
+            hasFrost: true,
+            hasSplit: false,
+            isSplitChild: false,
+            isCrit,
+            hitSoundKind: 'impact',
+            isAwakenedShot: slot.awakened,
+            spriteKind: 'weapon_flute',
+            flightTime: 0,
+          });
+        }
+        outcome.shotsFired++;
+      } else if (slot.id === 'weapon_kasha_wheel') {
+        const count = slot.awakened ? 2 : 1;
+        for (let i = 0; i < count; i++) {
+          const sideSign = i % 2 === 0 ? 1 : -1;
+          const ang = baseAimRad + sideSign * (0.38 + (i > 0 ? 0.12 : 0));
+          this.pushBullet({
+            x: playerX,
+            y: 0.82,
+            z: -0.95 * captainScaleMult,
+            vx: Math.sin(ang) * 48,
+            vz: -Math.cos(ang) * 48,
+            damage: dmg,
+            remainingRange: maxRange * 1.35,
+            maxRange: maxRange * 1.35,
+            pierceLeft: feverActive || slot.awakened ? 99 : 6 + relicPierce,
+            wallBounceLeft: slot.awakened ? 6 : 4,
+            color: '#f97316',
+            scale: 1.35 * sizeMul,
+            hitWidthMul: 1.45,
+            dotDps: 18 * explosionMul,
+            isBeam: false,
+            aoeRadius: 1.4 * areaMul,
+            chainCount: 0,
+            homing: 0,
+            hasMolten: true,
+            hasFrost: false,
+            hasSplit: false,
+            isSplitChild: false,
+            spinAngle: 0,
+            spinSpeed: 18,
+            isCrit,
+            hitSoundKind: 'explode',
+            isAwakenedShot: slot.awakened,
+            spriteKind: 'weapon_kasha',
+            flightTime: 0,
+          });
+        }
+        outcome.shotsFired++;
+        outcome.mainWeaponFired = true;
+      } else if (slot.id === 'weapon_kagura_bell') {
+        const strikes = slot.awakened ? 3 : 1;
+        const targets = encounterSystem.enemies
+          .filter((e) => e.hp > 0 && e.z >= -42 && e.z <= -2)
+          .sort((a, c) => c.hp - a.hp)
+          .slice(0, strikes);
+        const strikePoints =
+          targets.length > 0
+            ? targets.map((t) => ({ x: t.x, z: t.z }))
+            : bossSystem.activeBoss
+              ? [{ x: bossSystem.activeBoss.x, z: bossSystem.activeBoss.z }]
+              : [{ x: playerX, z: -12 }];
+        for (const sp of strikePoints) {
+          this.activeLightningStrikes.push({
+            x: sp.x,
+            z: sp.z,
+            ttl: 0.36,
+            maxTtl: 0.36,
+          });
+          outcome.shockwaves.push({
+            x: sp.x,
+            z: sp.z,
+            color: '#fde047',
+            maxRadius: 3.1 * areaMul,
+          });
+          for (const enemy of encounterSystem.enemies) {
+            if (enemy.hp <= 0) continue;
+            if (Math.hypot(enemy.x - sp.x, enemy.z - sp.z) <= 2.9 * areaMul) {
+              enemy.hp -= dmg * 1.15;
+              enemy.hitBounce = 0.8;
+              if ((enemy.hitFlashCooldown ?? 0) <= 0) {
+                enemy.hitFlash = 0.72;
+                enemy.hitFlashCooldown = 0.16;
+              }
+            }
+          }
+          if (
+            bossSystem.activeBoss &&
+            Math.hypot(bossSystem.activeBoss.x - sp.x, bossSystem.activeBoss.z - sp.z) <= 4.2
+          ) {
+            bossSystem.applyDamage(sp.x, dmg * 1.25, true);
+          }
+        }
+        outcome.healFromKagura += slot.awakened ? 4 : 2;
+        outcome.hitSounds.push('crit');
+        outcome.shotsFired++;
       }
     }
   }
@@ -1668,27 +2041,50 @@ export class CombatSystem {
     outcome: CombatUpdateOutcome
   ): void {
     const shieldMul = enemy.shielded ? 0.35 : 1.0;
-    const dealt = b.damage * shieldMul;
+    const vulnMul = (enemy.vulnTimer ?? 0) > 0 ? 1.35 : 1.0;
+    const dealt = b.damage * shieldMul * vulnMul;
     enemy.hp -= dealt;
-    enemy.hitFlash = 1.0;
+    if ((enemy.hitFlashCooldown ?? 0) <= 0) {
+      enemy.hitFlash = 0.72;
+      enemy.hitFlashCooldown = 0.16;
+    }
     enemy.hitBounce = 1.0;
 
     if (enemy.kind !== 'barricade') {
       const kb =
-        (b.isBeam ? 0.1 : 0.12) *
-        (enemy.isElite || enemy.kind === 'miniboss' || enemy.kind === 'shadow' ? 0.35 : 1.0);
+        ((b.isBeam ? 0.11 : 0.14) + (b.knockbackAdd ?? 0)) *
+        (enemy.isElite || enemy.kind === 'miniboss' || enemy.kind === 'shadow' ? 0.38 : 1.0);
       enemy.z = Math.max(-68, enemy.z - kb);
+      if (b.vx !== 0 && !enemy.isElite) {
+        enemy.x = Math.max(-4.5, Math.min(4.5, enemy.x + Math.sign(b.vx) * 0.08));
+      }
     }
 
-    if (b.isCrit && outcome.floatingTexts.length < 6) {
-      outcome.floatingTexts.push({
-        x: enemy.x + (Math.abs(b.x - enemy.x) < 0.1 ? 0 : (b.x - enemy.x) * 0.4),
-        y: enemy.y + 1.5 * enemy.scale,
-        z: enemy.z,
-        text: `${Math.round(dealt)}!`,
-        color: '#fb7185',
-        scale: 1.15,
-      });
+    outcome.hitSounds.push(b.isCrit ? 'crit' : b.hitSoundKind ?? 'impact');
+    if (
+      (b.isCrit && (enemy.isElite || enemy.kind === 'miniboss')) ||
+      b.isAwakenedShot ||
+      b.hitSoundKind === 'explode'
+    ) {
+      outcome.heavyHitTriggered = true;
+    }
+
+    if (outcome.floatingTexts.length < 14) {
+      const showNormal = b.isCrit || b.isAwakenedShot || outcome.floatingTexts.length < 6;
+      if (showNormal) {
+        outcome.floatingTexts.push({
+          x: enemy.x + (Math.abs(b.x - enemy.x) < 0.1 ? 0 : (b.x - enemy.x) * 0.4),
+          y: enemy.y + (b.isCrit ? 1.55 : 1.25) * enemy.scale,
+          z: enemy.z,
+          text: b.isCrit ? `${Math.round(dealt)}!` : `${Math.round(dealt)}`,
+          color: b.isCrit ? '#fb7185' : b.isAwakenedShot ? '#fde047' : '#f8fafc',
+          scale: b.isCrit ? 1.22 : b.isAwakenedShot ? 1.05 : 0.84,
+        });
+      }
+    }
+
+    if (b.appliesVuln) {
+      enemy.vulnTimer = 4.0;
     }
 
     if (b.hasMolten || b.dotDps > 0) {
@@ -1705,26 +2101,57 @@ export class CombatSystem {
       y: 0.9,
       z: enemy.z,
       color: b.color,
-      count: 4,
-      speed: 4.5,
+      count: 5,
+      speed: 5.0,
     });
-    if (outcome.hitCrosses.length < 10) {
+    if (outcome.hitCrosses.length < 12) {
       outcome.hitCrosses.push({
         x: b.x,
         y: 0.95,
         z: enemy.z,
-        color: '#fde047',
+        color: b.isCrit ? '#fb7185' : '#fde047',
       });
     }
 
-    // 範囲爆風（同レーン優先・半径2.8以内）
+    // 範囲爆風＋焙烙玉の分裂連鎖爆弾
     if (b.aoeRadius > 0) {
-      const cappedAoe = Math.min(2.8, b.aoeRadius);
+      const cappedAoe = Math.min(3.2, b.aoeRadius);
       for (const other of encounterSystem.enemies) {
         if (other.id === enemy.id) continue;
         if (Math.hypot(other.x - enemy.x, other.z - enemy.z) <= cappedAoe) {
           other.hp -= b.damage * 0.55;
-          other.hitFlash = 0.8;
+          other.hitBounce = 0.65;
+          if ((other.hitFlashCooldown ?? 0) <= 0) {
+            other.hitFlash = 0.65;
+            other.hitFlashCooldown = 0.16;
+          }
+        }
+      }
+    }
+    if (b.clusterBombs && b.clusterBombs > 0) {
+      outcome.shockwaves.push({
+        x: enemy.x,
+        z: enemy.z,
+        color: '#f97316',
+        maxRadius: 2.8,
+      });
+      for (let ci = 0; ci < b.clusterBombs; ci++) {
+        const ang = (ci * Math.PI * 2) / b.clusterBombs + 0.4;
+        const bx = Math.max(-4.3, Math.min(4.3, enemy.x + Math.cos(ang) * 1.35));
+        const bz = enemy.z + Math.sin(ang) * 1.35;
+        outcome.particleBursts.push({
+          x: bx,
+          y: 0.8,
+          z: bz,
+          color: '#fb923c',
+          count: 6,
+          speed: 6.5,
+        });
+        for (const other of encounterSystem.enemies) {
+          if (other.hp > 0 && Math.hypot(other.x - bx, other.z - bz) <= 1.65) {
+            other.hp -= b.damage * 0.42;
+            other.hitBounce = 0.7;
+          }
         }
       }
     }

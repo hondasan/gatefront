@@ -8,7 +8,28 @@ export type SengokuWeaponId =
   | 'weapon_raijin_blade'
   | 'weapon_kusarigama'
   | 'weapon_onibi_pool'
-  | 'weapon_ofuda';
+  | 'weapon_ofuda'
+  | 'weapon_odachi'
+  | 'weapon_horokudama'
+  | 'weapon_tessen'
+  | 'weapon_curse_flute'
+  | 'weapon_kasha_wheel'
+  | 'weapon_kagura_bell';
+
+export type RelicId =
+  | 'relic_magatama'
+  | 'relic_tengu_fan'
+  | 'relic_fox_mask'
+  | 'relic_thunder_drum'
+  | 'relic_prayer_beads'
+  | 'relic_demon_horn'
+  | 'relic_spirit_bell'
+  | 'relic_gunpowder_scroll';
+
+export interface EquippedRelic {
+  id: RelicId;
+  level: number;
+}
 
 export interface EquippedSengokuWeapon {
   id: SengokuWeaponId;
@@ -32,8 +53,16 @@ export type RouletteTier = 1 | 3 | 5;
 
 export interface RouletteRewardItem {
   id: string;
-  kind: 'weapon_new' | 'weapon_level' | 'weapon_awaken' | 'summon' | 'koban_bonus';
+  kind:
+    | 'weapon_new'
+    | 'weapon_level'
+    | 'weapon_awaken'
+    | 'relic_new'
+    | 'relic_level'
+    | 'summon'
+    | 'koban_bonus';
   weaponId?: SengokuWeaponId;
+  relicId?: RelicId;
   equipmentId?: string;
   title: string;
   subtitle: string;
@@ -302,9 +331,16 @@ export interface StageDef {
   minDistance: number;
   palette: StagePalette;
   hasWater: boolean;
+  particleTheme?: 'ember' | 'sakura' | 'snow' | 'miasma' | 'lightning';
 }
 
-export type BossId = 'giant_claw' | 'molten_dread' | 'azure_valkyrie';
+export type BossId =
+  | 'giant_claw'
+  | 'molten_dread'
+  | 'azure_valkyrie'
+  | 'yukionna'
+  | 'shuten_doji'
+  | 'daitengu';
 
 export interface BossDef {
   id: BossId;
@@ -353,6 +389,7 @@ export interface GatefrontSaveData {
     settings: {
       muted: boolean;
       bgmEnabled?: boolean;
+      reducedFlash?: boolean;
       quality: QualityPreset;
       language: 'ja' | 'zh' | 'en';
       showKeyGuide: boolean;
@@ -476,7 +513,13 @@ export type EnemyVisualKind =
   | 'miniboss'
   | 'shadow'
   | 'ninja'
-  | 'lantern';
+  | 'lantern'
+  | 'boar_oni'
+  | 'onmyoji_yokai'
+  | 'ice_golem'
+  | 'tengu_scout'
+  | 'kamaitachi'
+  | 'kasha_chariot';
 
 export interface EnemySnapshotItem {
   id: number;
@@ -505,6 +548,12 @@ export type BulletSpriteKind =
   | 'weapon_kusarigama'
   | 'weapon_firepool'
   | 'weapon_ofuda'
+  | 'weapon_odachi'
+  | 'weapon_horokudama'
+  | 'weapon_tessen'
+  | 'weapon_flute'
+  | 'weapon_kasha'
+  | 'weapon_kagura'
   | 'summon_orb';
 
 export interface BulletSnapshotItem {
@@ -523,7 +572,15 @@ export interface BulletSnapshotItem {
 
 export interface HazardSnapshotItem {
   id: number;
-  kind: 'red_rect' | 'red_circle' | 'safe_lane' | 'premonition_line' | 'ultimate';
+  kind:
+    | 'red_rect'
+    | 'red_circle'
+    | 'safe_lane'
+    | 'premonition_line'
+    | 'ultimate'
+    | 'charge_lane'
+    | 'slash_cross'
+    | 'hazard_pool';
   x: number;
   z: number;
   width: number;
@@ -532,6 +589,26 @@ export interface HazardSnapshotItem {
   maxCountdown: number;
   armorPiercing: boolean;
   side?: LaneSide;
+  angle?: number;
+  poolKind?: 'fire' | 'poison' | 'ice';
+}
+
+export interface EnemyBulletSnapshot {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  radius: number;
+  kind: 'firearrow' | 'fireball' | 'ice' | 'wind';
+}
+
+export interface HazardPoolSnapshot {
+  x: number;
+  z: number;
+  radius: number;
+  poolKind: 'fire' | 'poison' | 'ice';
+  ratio: number;
 }
 
 export interface EncounterNodeSnapshot {
@@ -641,7 +718,7 @@ export interface FrameSnapshot {
   playerMoveTilt: number;
   playerShootRecoil: number;
   aimYaw: number;
-  captainEvolutionTier: 0 | 1 | 2 | 3;
+  captainEvolutionTier: number;
   hasHeavyArmor: boolean;
   muzzleFlash: number;
   dangerState: {
@@ -710,6 +787,12 @@ export interface FrameSnapshot {
   }>;
   sakuraActive?: boolean;
   emberActive?: boolean;
+  snowActive?: boolean;
+  miasmaActive?: boolean;
+  lightningStormActive?: boolean;
+  reducedFlash?: boolean;
+  enemyBullets?: EnemyBulletSnapshot[];
+  hazardPools?: HazardPoolSnapshot[];
 }
 
 export interface HudState {
@@ -757,7 +840,9 @@ export interface HudState {
   activeSynergies: Array<{ id: string; name: string; tagLabel: string }>;
   aceChips: string[];
   growthPoints: number;
-  captainEvolutionTier: 0 | 1 | 2 | 3;
+  captainEvolutionTier: number;
+  captainTitle?: string;
+  nextEvolutionProgress?: number;
   rogueSkills: Array<{ id: RogueSkillId; name: string; level: number; accentColor: string }>;
   activeMutator: { id: string; name: string; shortEffect: string; accentColor: string } | null;
   bossHud: {
@@ -807,6 +892,12 @@ export interface HudState {
     name: string;
     level: number;
     awakened: boolean;
+    accentColor: string;
+  }>;
+  equippedRelics?: Array<{
+    id: RelicId;
+    name: string;
+    level: number;
     accentColor: string;
   }>;
   activeContracts: Array<{

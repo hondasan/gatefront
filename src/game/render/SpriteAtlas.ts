@@ -14,9 +14,18 @@ export type SpriteKey =
   | 'enemy_elite_oni'
   | 'enemy_ninja'
   | 'enemy_lantern'
+  | 'enemy_boar_oni'
+  | 'enemy_onmyoji'
+  | 'enemy_ice_golem'
+  | 'enemy_tengu_scout'
+  | 'enemy_kamaitachi'
+  | 'enemy_kasha'
   | 'boss_giant_spider'
   | 'boss_flame_oni'
   | 'boss_kyubi'
+  | 'boss_yukionna'
+  | 'boss_shuten'
+  | 'boss_daitengu'
   | 'summon_shikigami'
   | 'summon_kitsune'
   | 'summon_tengu'
@@ -32,6 +41,8 @@ export type SpriteKey =
   | 'proj_slash_gold'
   | 'proj_enemy_firearrow'
   | 'proj_enemy_fireball'
+  | 'proj_enemy_ice'
+  | 'proj_enemy_wind'
   | 'proj_rain_arrow'
   | 'proj_weapon_slash'
   | 'proj_weapon_matchlock'
@@ -43,9 +54,16 @@ export type SpriteKey =
   | 'proj_weapon_kusarigama'
   | 'proj_weapon_firepool'
   | 'proj_weapon_ofuda'
+  | 'proj_weapon_odachi'
+  | 'proj_weapon_horokudama'
+  | 'proj_weapon_tessen'
+  | 'proj_weapon_flute'
+  | 'proj_weapon_kasha'
+  | 'proj_weapon_kagura'
   | 'proj_summon_orb'
   | 'fx_hit_ink_slash'
   | 'fx_explosion_scroll'
+  | 'fx_hazard_poison'
   | 'weapon_katana'
   | 'weapon_matchlock'
   | 'weapon_bow'
@@ -65,9 +83,18 @@ export const ALL_SPRITE_KEYS: readonly SpriteKey[] = [
   'enemy_elite_oni',
   'enemy_ninja',
   'enemy_lantern',
+  'enemy_boar_oni',
+  'enemy_onmyoji',
+  'enemy_ice_golem',
+  'enemy_tengu_scout',
+  'enemy_kamaitachi',
+  'enemy_kasha',
   'boss_giant_spider',
   'boss_flame_oni',
   'boss_kyubi',
+  'boss_yukionna',
+  'boss_shuten',
+  'boss_daitengu',
   'summon_shikigami',
   'summon_kitsune',
   'summon_tengu',
@@ -83,6 +110,8 @@ export const ALL_SPRITE_KEYS: readonly SpriteKey[] = [
   'proj_slash_gold',
   'proj_enemy_firearrow',
   'proj_enemy_fireball',
+  'proj_enemy_ice',
+  'proj_enemy_wind',
   'proj_rain_arrow',
   'proj_weapon_slash',
   'proj_weapon_matchlock',
@@ -94,9 +123,16 @@ export const ALL_SPRITE_KEYS: readonly SpriteKey[] = [
   'proj_weapon_kusarigama',
   'proj_weapon_firepool',
   'proj_weapon_ofuda',
+  'proj_weapon_odachi',
+  'proj_weapon_horokudama',
+  'proj_weapon_tessen',
+  'proj_weapon_flute',
+  'proj_weapon_kasha',
+  'proj_weapon_kagura',
   'proj_summon_orb',
   'fx_hit_ink_slash',
   'fx_explosion_scroll',
+  'fx_hazard_poison',
   'weapon_katana',
   'weapon_matchlock',
   'weapon_bow',
@@ -117,9 +153,18 @@ const FALLBACK_COLORS: Record<SpriteKey, string> = {
   enemy_elite_oni: '#991b1b',
   enemy_ninja: '#312e81',
   enemy_lantern: '#fb923c',
+  enemy_boar_oni: '#991b1b',
+  enemy_onmyoji: '#7e22ce',
+  enemy_ice_golem: '#38bdf8',
+  enemy_tengu_scout: '#ef4444',
+  enemy_kamaitachi: '#10b981',
+  enemy_kasha: '#f97316',
   boss_giant_spider: '#b91c1c',
   boss_flame_oni: '#ea580c',
   boss_kyubi: '#e11d48',
+  boss_yukionna: '#38bdf8',
+  boss_shuten: '#dc2626',
+  boss_daitengu: '#facc15',
   summon_shikigami: '#38bdf8',
   summon_kitsune: '#f8fafc',
   summon_tengu: '#dc2626',
@@ -135,6 +180,8 @@ const FALLBACK_COLORS: Record<SpriteKey, string> = {
   proj_slash_gold: '#fde047',
   proj_enemy_firearrow: '#ef4444',
   proj_enemy_fireball: '#dc2626',
+  proj_enemy_ice: '#38bdf8',
+  proj_enemy_wind: '#34d399',
   proj_rain_arrow: '#fb923c',
   proj_weapon_slash: '#facc15',
   proj_weapon_matchlock: '#fde047',
@@ -146,9 +193,16 @@ const FALLBACK_COLORS: Record<SpriteKey, string> = {
   proj_weapon_kusarigama: '#c084fc',
   proj_weapon_firepool: '#a855f7',
   proj_weapon_ofuda: '#fb7185',
+  proj_weapon_odachi: '#38bdf8',
+  proj_weapon_horokudama: '#fb923c',
+  proj_weapon_tessen: '#2dd4bf',
+  proj_weapon_flute: '#c084fc',
+  proj_weapon_kasha: '#f97316',
+  proj_weapon_kagura: '#fde047',
   proj_summon_orb: '#c084fc',
   fx_hit_ink_slash: '#fde047',
   fx_explosion_scroll: '#f97316',
+  fx_hazard_poison: '#a855f7',
   weapon_katana: '#facc15',
   weapon_matchlock: '#94a3b8',
   weapon_bow: '#38bdf8',

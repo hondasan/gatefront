@@ -40,9 +40,55 @@ export const BOSS_DEFS: Record<BossId, BossDef> = {
     coreColor: '#c084fc',
     scoreReward: 40000,
   },
+  yukionna: {
+    id: 'yukionna',
+    name: '雪女・氷姫',
+    title: '白鷺城の絶零女王',
+    baseHp: 44000,
+    partBaseHp: 9400,
+    leftPartName: '左氷晶結界',
+    rightPartName: '右氷晶結界',
+    bodyColor: '#e0f2fe',
+    accentColor: '#0284c7',
+    coreColor: '#7dd3fc',
+    scoreReward: 56000,
+  },
+  shuten_doji: {
+    id: 'shuten_doji',
+    name: '酒呑童子',
+    title: '鬼ヶ島の百鬼大王',
+    baseHp: 56000,
+    partBaseHp: 11800,
+    leftPartName: '左酒壺瘴気核',
+    rightPartName: '右剛鬼腕甲',
+    bodyColor: '#dc2626',
+    accentColor: '#7e22ce',
+    coreColor: '#fbbf24',
+    scoreReward: 75000,
+  },
+  daitengu: {
+    id: 'daitengu',
+    name: '大天狗・黒翼',
+    title: '天界紅蓮門の大権現',
+    baseHp: 72000,
+    partBaseHp: 14800,
+    leftPartName: '左黒翼雷輪',
+    rightPartName: '右黒翼嵐羽',
+    bodyColor: '#0f172a',
+    accentColor: '#facc15',
+    coreColor: '#ef4444',
+    scoreReward: 100000,
+  },
 };
 
-export const BOSS_ORDER: BossId[] = ['giant_claw', 'molten_dread', 'azure_valkyrie'];
+export const BOSS_ORDER: BossId[] = [
+  'giant_claw',
+  'molten_dread',
+  'azure_valkyrie',
+  'yukionna',
+  'shuten_doji',
+  'daitengu',
+];
 
 export function getBossForEncounter(bossKills: number): BossDef {
   const id = BOSS_ORDER[bossKills % BOSS_ORDER.length];

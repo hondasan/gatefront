@@ -253,6 +253,18 @@ export class BattleRenderer {
   private orbitBladePool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
   private firePoolMeshes: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
   private lightningStrikePool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private enemyBulletPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private hazardPoolSprites: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private evoRigLayers!: {
+    banner1: THREE.Mesh;
+    banner2: THREE.Mesh;
+    orbs: THREE.Mesh[];
+    flameRing: THREE.Mesh;
+    taikoDrums: THREE.Mesh[];
+    wingLeft: THREE.Mesh;
+    wingRight: THREE.Mesh;
+    haloOuter: THREE.Mesh;
+  };
   private missileCoreInstanced!: THREE.InstancedMesh;
   private missileGlowInstanced!: THREE.InstancedMesh;
   private lightningPool: LightningArcItem[] = [];
@@ -336,9 +348,9 @@ export class BattleRenderer {
       const renderPass = new RenderPass(this.scene, this.camera);
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(this.width, this.height),
-        0.44,
-        0.35,
-        0.85
+        0.32,
+        0.32,
+        0.86
       );
       const outputPass = new OutputPass();
       composer.addPass(renderPass);
@@ -913,6 +925,12 @@ export class BattleRenderer {
       { kind: 'weapon_cannon', spriteKey: 'proj_weapon_cannon', max: 40, additive: true },
       { kind: 'weapon_kusarigama', spriteKey: 'proj_weapon_kusarigama', max: 40, additive: false },
       { kind: 'weapon_ofuda', spriteKey: 'proj_weapon_ofuda', max: 80, additive: false },
+      { kind: 'weapon_odachi', spriteKey: 'proj_weapon_odachi', max: 40, additive: true },
+      { kind: 'weapon_horokudama', spriteKey: 'proj_weapon_horokudama', max: 30, additive: false },
+      { kind: 'weapon_tessen', spriteKey: 'proj_weapon_tessen', max: 60, additive: true },
+      { kind: 'weapon_flute', spriteKey: 'proj_weapon_flute', max: 24, additive: true },
+      { kind: 'weapon_kasha', spriteKey: 'proj_weapon_kasha', max: 24, additive: false },
+      { kind: 'weapon_kagura', spriteKey: 'proj_weapon_kagura', max: 24, additive: true },
       { kind: 'summon_orb', spriteKey: 'proj_summon_orb', max: 60, additive: true },
     ];
     for (const spec of bulletSpecs) {
@@ -982,6 +1000,38 @@ export class BattleRenderer {
       mesh.visible = false;
       this.scene.add(mesh);
       this.lightningStrikePool.push({ mesh, mat });
+    }
+
+    // 実体敵弾幕プール（最大48発：見て避ける火矢・鬼火・氷柱・風刃）
+    for (let i = 0; i < 48; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture('proj_enemy_fireball'),
+        transparent: true,
+        alphaTest: 0.2,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+      mesh.rotation.order = 'YXZ';
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.enemyBulletPool.push({ mesh, mat });
+    }
+
+    // 敵の残留業火・毒沼・氷結ゾーンプール（最大12枚）
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.sprites.getTexture('fx_hazard_poison'),
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(this.spritePlaneGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.hazardPoolSprites.push({ mesh, mat });
     }
 
     // 千本火矢の雨（降下火矢プール 48本）
@@ -1423,6 +1473,9 @@ export class BattleRenderer {
     this.lastFrameTime = snap.time;
 
     this.applyStagePalette(snap.stageIndex);
+    if (this.bloomPass) {
+      this.bloomPass.strength = snap.reducedFlash ? 0.24 : 0.34;
+    }
 
     // 道路＆海面スクロール＋水色防衛ライン脈動
     if (this.roadMat.map) {
@@ -1492,7 +1545,7 @@ export class BattleRenderer {
     }
     this.lastCaptainEvoTier = tier;
 
-    const targetMult = [1.0, 1.22, 1.45, 1.7][tier] ?? 1.0;
+    const targetMult = 1.0 + Math.min(11, Math.max(0, tier)) * 0.077;
     if (this.evoBounceTimer > 0) {
       this.evoBounceTimer = Math.max(0, this.evoBounceTimer - dt);
       const p = 1 - this.evoBounceTimer / 0.56;
@@ -1507,11 +1560,11 @@ export class BattleRenderer {
     }
 
     const shogunKey: SpriteKey =
-      tier === 3
+      tier >= 9
         ? 'shogun_tier3'
-        : tier === 2
+        : tier >= 6
           ? 'shogun_tier2'
-          : tier === 1
+          : tier >= 3
             ? 'shogun_tier1'
             : 'shogun_tier0';
     const shogunTex = this.sprites.getTexture(shogunKey);
@@ -1539,9 +1592,14 @@ export class BattleRenderer {
     const weaponKey: SpriteKey =
       this.currentPrimaryId === 'weapon_matchlock'
         ? 'weapon_matchlock'
-        : this.currentPrimaryId === 'weapon_hama_bow' || this.currentPrimaryId === 'weapon_ofuda'
+        : this.currentPrimaryId === 'weapon_hama_bow' ||
+            this.currentPrimaryId === 'weapon_ofuda' ||
+            this.currentPrimaryId === 'weapon_tessen' ||
+            this.currentPrimaryId === 'weapon_kagura_bell'
           ? 'weapon_bow'
-          : this.currentPrimaryId === 'weapon_onibi_cannon'
+          : this.currentPrimaryId === 'weapon_onibi_cannon' ||
+              this.currentPrimaryId === 'weapon_horokudama' ||
+              this.currentPrimaryId === 'weapon_kasha_wheel'
             ? 'weapon_cannon'
             : this.currentPrimaryId.startsWith('weapon_')
               ? 'weapon_katana'
@@ -1703,14 +1761,26 @@ export class BattleRenderer {
       if (idx >= pool.max) continue;
 
       this.dummy.position.set(b.x, b.y, b.z);
-      if (kind === 'weapon_shuriken' || kind === 'weapon_kusarigama') {
+      if (
+        kind === 'weapon_shuriken' ||
+        kind === 'weapon_kusarigama' ||
+        kind === 'weapon_horokudama' ||
+        kind === 'weapon_kasha'
+      ) {
         this.dummy.rotation.set(-Math.PI * 0.42, 0, b.spinAngle ?? snap.time * 16);
-        this.dummy.scale.set(0.95 * b.scale, 0.95 * b.scale, 1);
-      } else if (kind === 'slash_gold' || kind === 'weapon_slash') {
+        this.dummy.scale.set(1.0 * b.scale, 1.0 * b.scale, 1);
+      } else if (kind === 'slash_gold' || kind === 'weapon_slash' || kind === 'weapon_odachi') {
         const distGrow = Math.max(1.0, Math.min(2.1, 1.0 + Math.abs(b.z) * 0.022));
         this.dummy.position.y += 0.08;
         this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
-        this.dummy.scale.set(2.15 * b.scale * (b.widthScale ?? 1) * distGrow, 1.28 * b.scale * distGrow, 1);
+        const wFactor = kind === 'weapon_odachi' ? 2.8 : 2.15;
+        this.dummy.scale.set(wFactor * b.scale * (b.widthScale ?? 1) * distGrow, 1.28 * b.scale * distGrow, 1);
+      } else if (kind === 'weapon_tessen') {
+        this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
+        this.dummy.scale.set(1.45 * b.scale, 1.05 * b.scale, 1);
+      } else if (kind === 'weapon_flute') {
+        this.dummy.rotation.set(-Math.PI * 0.46, 0, snap.time * 5);
+        this.dummy.scale.set(2.4 * b.scale, 2.4 * b.scale, 1);
       } else if (kind === 'ashigaru_arrow') {
         this.dummy.rotation.set(-Math.PI * 0.36, yaw, 0);
         this.dummy.scale.set(0.42 * b.scale, 1.75 * b.scale, 1);
@@ -1814,8 +1884,12 @@ export class BattleRenderer {
       }
 
       const hover =
-        e.kind === 'drone' || e.kind === 'golden_drone' || e.kind === 'lantern'
-          ? Math.sin(snap.time * 5.5 + e.id) * 0.24
+        e.kind === 'drone' ||
+        e.kind === 'golden_drone' ||
+        e.kind === 'lantern' ||
+        e.kind === 'onmyoji_yokai' ||
+        e.kind === 'tengu_scout'
+          ? Math.sin(snap.time * 5.0 + e.id) * 0.22
           : 0;
       const spiderHop = e.kind === 'spider' ? Math.abs(Math.sin(snap.time * 12 + e.id)) * 0.26 : 0;
       const isStatic =
@@ -1824,11 +1898,13 @@ export class BattleRenderer {
         e.kind === 'lantern' ||
         e.kind === 'barricade' ||
         e.kind === 'barrel' ||
-        e.kind === 'supply_box';
+        e.kind === 'supply_box' ||
+        e.kind === 'onmyoji_yokai' ||
+        e.kind === 'tengu_scout';
       const walkPhase = snap.time * 10 + e.id * 0.7;
       const walkBob = isStatic || e.kind === 'spider' ? 0 : Math.abs(Math.cos(walkPhase)) * 0.08;
       const hb = e.hitBounce ?? 0;
-      const flashing = e.hitFlash > 0.25;
+      const flashing = e.hitFlash > 0.32;
 
       if (inst.is2D && inst.spriteMesh && inst.spriteMat && inst.spriteKey) {
         const eTex = this.sprites.getTexture(inst.spriteKey);
@@ -1837,16 +1913,22 @@ export class BattleRenderer {
           inst.spriteMat.needsUpdate = true;
         }
         const baseH =
-          e.kind === 'tank' || e.kind === 'mech' || e.kind === 'miniboss' || e.kind === 'shadow'
+          e.kind === 'tank' ||
+          e.kind === 'mech' ||
+          e.kind === 'miniboss' ||
+          e.kind === 'shadow' ||
+          e.kind === 'ice_golem'
             ? 2.15 * e.scale
-            : e.kind === 'spider'
-              ? 1.15 * e.scale
-              : e.kind === 'drone'
-                ? 1.48 * e.scale
-                : 1.52 * e.scale;
+            : e.kind === 'boar_oni' || e.kind === 'kasha_chariot'
+              ? 1.78 * e.scale
+              : e.kind === 'spider'
+                ? 1.15 * e.scale
+                : e.kind === 'drone' || e.kind === 'tengu_scout'
+                  ? 1.48 * e.scale
+                  : 1.52 * e.scale;
         const aspect = this.sprites.getAspect(inst.spriteKey);
-        const squashX = flashing ? 1.18 : 1 + hb * 0.14;
-        const squashY = flashing ? 0.84 : 1 - hb * 0.08;
+        const squashX = 1 + hb * 0.16;
+        const squashY = 1 - hb * 0.1;
 
         inst.root.position.set(e.x, e.y + hover + spiderHop + walkBob, e.z);
         inst.root.scale.set(1, 1, 1);
@@ -1854,10 +1936,10 @@ export class BattleRenderer {
 
         inst.spriteMesh.position.set(0, baseH * 0.48, 0);
         inst.spriteMesh.scale.set(baseH * aspect * squashX, baseH * squashY, 1);
-        inst.spriteMesh.rotation.z = flashing
-          ? Math.sin(snap.time * 42) * 0.14
-          : Math.sin(walkPhase * 0.5) * (e.kind === 'spider' ? 0.1 : 0.05);
-        inst.spriteMat.color.set(flashing ? '#ffffff' : '#ececec');
+        inst.spriteMesh.rotation.z =
+          (hb > 0.15 ? -0.1 * hb : 0) +
+          Math.sin(walkPhase * 0.5) * (e.kind === 'spider' ? 0.08 : 0.045);
+        inst.spriteMat.color.set(flashing ? '#ffd9b3' : '#ececec');
 
         if (inst.shadowMesh) {
           const groundOffset = 0.025 - (e.y + hover + spiderHop + walkBob);
@@ -1935,8 +2017,64 @@ export class BattleRenderer {
       mesh.visible = true;
       mesh.position.set(p.x, Math.max(0.45, p.y), p.z);
       mesh.rotation.set(-Math.PI * 0.36, yaw, 0);
-      const pulse = 1 + Math.sin(snap.time * 22 + i) * 0.14;
+      const pulse = 1 + Math.sin(snap.time * 10 + i) * 0.08;
       mesh.scale.set(0.65 * pulse, 2.0 * pulse, 1);
+    }
+
+    // 見て避ける実体敵弾幕プール同期
+    const ebCount = Math.min(this.enemyBulletPool.length, snap.enemyBullets?.length ?? 0);
+    for (let i = 0; i < this.enemyBulletPool.length; i++) {
+      const slot = this.enemyBulletPool[i];
+      if (i >= ebCount || !snap.enemyBullets) {
+        slot.mesh.visible = false;
+        continue;
+      }
+      const eb = snap.enemyBullets[i];
+      const skey: SpriteKey =
+        eb.kind === 'ice'
+          ? 'proj_enemy_ice'
+          : eb.kind === 'wind'
+            ? 'proj_enemy_wind'
+            : eb.kind === 'fireball'
+              ? 'proj_enemy_fireball'
+              : 'proj_enemy_firearrow';
+      const eTex = this.sprites.getTexture(skey);
+      if (slot.mat.map !== eTex) {
+        slot.mat.map = eTex;
+        slot.mat.needsUpdate = true;
+      }
+      const yaw = Math.atan2(eb.vx, eb.vz);
+      slot.mesh.visible = true;
+      slot.mesh.position.set(eb.x, Math.max(0.55, eb.y), eb.z);
+      slot.mesh.rotation.set(-Math.PI * 0.35, yaw, eb.kind === 'wind' ? snap.time * 12 : 0);
+      const sz = eb.kind === 'ice' ? 1.15 : 1.05;
+      slot.mesh.scale.set(sz * this.sprites.getAspect(skey), sz, 1);
+    }
+
+    // 敵の残留業火・毒沼・氷結ゾーン同期
+    const hpCount = Math.min(this.hazardPoolSprites.length, snap.hazardPools?.length ?? 0);
+    for (let i = 0; i < this.hazardPoolSprites.length; i++) {
+      const slot = this.hazardPoolSprites[i];
+      if (i >= hpCount || !snap.hazardPools) {
+        slot.mesh.visible = false;
+        continue;
+      }
+      const hp = snap.hazardPools[i];
+      const skey: SpriteKey =
+        hp.poolKind === 'fire' ? 'proj_weapon_firepool' : 'fx_hazard_poison';
+      const tex = this.sprites.getTexture(skey);
+      if (slot.mat.map !== tex) {
+        slot.mat.map = tex;
+        slot.mat.needsUpdate = true;
+      }
+      slot.mesh.visible = true;
+      slot.mesh.position.set(hp.x, 0.06, hp.z);
+      slot.mesh.scale.setScalar(hp.radius * 2.15);
+      slot.mesh.rotation.z = snap.time * (hp.poolKind === 'ice' ? 0.5 : 1.4) + i;
+      slot.mat.color.set(
+        hp.poolKind === 'ice' ? '#7dd3fc' : hp.poolKind === 'fire' ? '#fb923c' : '#c084fc'
+      );
+      slot.mat.opacity = 0.72 * Math.min(1, hp.ratio * 2.2);
     }
 
     // 2.5D 小判スプライトプール同期
@@ -2177,7 +2315,7 @@ export class BattleRenderer {
       }
 
       bundle.group.visible = !g.passed;
-      const shakeX = g.hitFlash > 0.05 ? Math.sin(snap.time * 65) * 0.08 * g.hitFlash : 0;
+      const shakeX = g.hitFlash > 0.15 ? Math.sin(snap.time * 14) * 0.045 * g.hitFlash : 0;
       bundle.group.position.set(g.x + shakeX, 0, g.z);
 
       const frameColor =
@@ -2186,9 +2324,7 @@ export class BattleRenderer {
           : g.visualType === 'gold' || g.visualType === 'jackpot'
             ? '#facc15'
             : g.visualType === 'mystery'
-              ? snap.time % 0.5 < 0.25
-                ? '#c084fc'
-                : '#facc15'
+              ? '#c084fc'
               : g.visualType === 'skill'
                 ? '#e879f9'
                 : g.visualType === 'red'
@@ -2199,14 +2335,14 @@ export class BattleRenderer {
                       ? '#f97316'
                       : '#0284c7';
 
-      if (g.hitFlash > 0.2) {
+      if (g.hitFlash > 0.35) {
         bundle.frameMat.color.set('#fde047');
         bundle.frameMat.emissive.set('#facc15');
-        bundle.frameMat.emissiveIntensity = 0.95;
+        bundle.frameMat.emissiveIntensity = 0.65;
       } else {
         bundle.frameMat.color.set(frameColor);
         bundle.frameMat.emissive.set(frameColor);
-        bundle.frameMat.emissiveIntensity = g.visualType === 'red' ? 0.58 : 0.45;
+        bundle.frameMat.emissiveIntensity = g.visualType === 'red' ? 0.5 : 0.42;
       }
 
       const progBucket = Math.round(g.invertProgress * 4);
@@ -2368,32 +2504,41 @@ export class BattleRenderer {
             ? 0.045
             : 0.052;
       bundle.group.position.set(h.x, posY, h.z);
+      bundle.group.rotation.y = h.angle ?? 0;
       if (h.kind === 'safe_lane') {
         if (bundle.arrowTex) {
           bundle.arrowTex.offset.y = (snap.time * 2.2) % 1;
         }
-        const pulse = 0.72 + Math.sin(snap.time * 10) * 0.22;
+        const pulse = 0.72 + Math.sin(snap.time * 6) * 0.14;
         bundle.fillMat.opacity = pulse;
-        bundle.borderMat.opacity = 0.88 + Math.sin(snap.time * 8) * 0.12;
+        bundle.borderMat.opacity = 0.88;
       } else if (h.kind === 'premonition_line') {
-        bundle.fillMat.opacity = Math.sin(snap.time * 18) > 0 ? 0.92 : 0.35;
+        bundle.fillMat.opacity = 0.55 + Math.sin(snap.time * 8) * 0.25;
       } else {
         const progress = Math.max(
           0.03,
           Math.min(1, 1 - Math.max(0, h.countdown) / Math.max(0.1, h.maxCountdown))
         );
         const urgent = h.countdown <= 0.35;
-        const blinkOn = !urgent || Math.sin(snap.time * 48) > 0;
+        const gentleWave = urgent ? 0.65 + 0.35 * Math.sin(snap.time * 14) : 1.0;
         const baseColor =
-          h.kind === 'ultimate' ? '#dc2626' : h.armorPiercing ? '#f97316' : '#ef4444';
+          h.kind === 'ultimate'
+            ? '#dc2626'
+            : h.kind === 'charge_lane'
+              ? '#f97316'
+              : h.kind === 'slash_cross'
+                ? '#38bdf8'
+                : h.armorPiercing
+                  ? '#f97316'
+                  : '#ef4444';
         bundle.fillMat.color.set(baseColor);
-        bundle.fillMat.opacity = blinkOn ? 0.18 : 0.06;
-        bundle.borderMat.color.set(urgent ? '#fecaca' : '#ff453a');
-        bundle.borderMat.opacity = blinkOn ? 0.98 : 0.32;
+        bundle.fillMat.opacity = 0.15 * gentleWave;
+        bundle.borderMat.color.set(urgent ? '#fecaca' : baseColor);
+        bundle.borderMat.opacity = 0.85 * gentleWave;
         if (bundle.progressMesh && bundle.progressMat) {
           bundle.progressMesh.scale.set(progress, progress, 1);
           bundle.progressMat.color.set(baseColor);
-          bundle.progressMat.opacity = blinkOn ? 0.36 + progress * 0.34 : 0.12;
+          bundle.progressMat.opacity = (0.28 + progress * 0.32) * gentleWave;
         }
       }
     }
@@ -2569,21 +2714,33 @@ export class BattleRenderer {
             ? 'enemy_ninja'
             : kind === 'lantern'
               ? 'enemy_lantern'
-              : kind === 'barricade'
-                ? 'obj_obstacle_log'
-                : kind === 'barrel'
-                  ? 'obj_powder_barrel'
-                  : kind === 'supply_box'
-                    ? 'obj_supply_box'
-                    : kind === 'golden_drone'
-                      ? 'obj_treasure_chest'
-                      : kind === 'tank' || kind === 'mech' || kind === 'miniboss'
-                        ? 'enemy_elite_oni'
-                        : kind === 'shadow'
-                          ? 'enemy_skeleton'
-                          : enemyId % 2 === 0
-                            ? 'enemy_oni'
-                            : 'enemy_skeleton';
+              : kind === 'boar_oni'
+                ? 'enemy_boar_oni'
+                : kind === 'onmyoji_yokai'
+                  ? 'enemy_onmyoji'
+                  : kind === 'ice_golem'
+                    ? 'enemy_ice_golem'
+                    : kind === 'tengu_scout'
+                      ? 'enemy_tengu_scout'
+                      : kind === 'kamaitachi'
+                        ? 'enemy_kamaitachi'
+                        : kind === 'kasha_chariot'
+                          ? 'enemy_kasha'
+                          : kind === 'barricade'
+                            ? 'obj_obstacle_log'
+                            : kind === 'barrel'
+                              ? 'obj_powder_barrel'
+                              : kind === 'supply_box'
+                                ? 'obj_supply_box'
+                                : kind === 'golden_drone'
+                                  ? 'obj_treasure_chest'
+                                  : kind === 'tank' || kind === 'mech' || kind === 'miniboss'
+                                    ? 'enemy_elite_oni'
+                                    : kind === 'shadow'
+                                      ? 'enemy_skeleton'
+                                      : enemyId % 2 === 0
+                                        ? 'enemy_oni'
+                                        : 'enemy_skeleton';
 
     const shadowMesh = new THREE.Mesh(
       this.spritePlaneGeo,
@@ -2788,7 +2945,13 @@ export class BattleRenderer {
         ? 'boss_flame_oni'
         : snap.boss.id === 'azure_valkyrie'
           ? 'boss_kyubi'
-          : 'boss_giant_spider';
+          : snap.boss.id === 'yukionna'
+            ? 'boss_yukionna'
+            : snap.boss.id === 'shuten_doji'
+              ? 'boss_shuten'
+              : snap.boss.id === 'daitengu'
+                ? 'boss_daitengu'
+                : 'boss_giant_spider';
     const bossTex = this.sprites.getTexture(bossSpriteKey);
     if (bundle.spriteMat.map !== bossTex) {
       bundle.spriteMat.map = bossTex;
@@ -2800,12 +2963,12 @@ export class BattleRenderer {
     const hoverY = Math.sin(snap.time * 2.2) * 0.18;
     const chargeShake =
       isDying
-        ? Math.sin(snap.time * 68) * 0.22
+        ? Math.sin(snap.time * 28) * 0.18
         : snap.boss.attackCharge > 0.1
-          ? Math.sin(snap.time * 55) * 0.08 * snap.boss.attackCharge
+          ? Math.sin(snap.time * 16) * 0.06 * snap.boss.attackCharge
           : 0;
     bundle.root.position.set(snap.boss.x + chargeShake, hoverY, snap.boss.z);
-    bundle.root.rotation.z = isDying ? Math.sin(snap.time * 48) * 0.14 : 0;
+    bundle.root.rotation.z = isDying ? Math.sin(snap.time * 24) * 0.12 : 0;
 
     const hitFlashing = snap.boss.hitFlash > 0.45;
     const charging = snap.boss.attackCharge > 0.12;
@@ -2982,6 +3145,51 @@ export class BattleRenderer {
         slot.vz = 3.0;
         slot.color.set(Math.random() < 0.5 ? '#fb923c' : '#fde047');
         slot.size = 0.48;
+      }
+    } else if (snap.snowActive && Math.random() < Math.min(0.55, dt * 24) * density) {
+      const slot = this.particles.find((p) => !p.active);
+      if (slot) {
+        slot.active = true;
+        slot.life = 0;
+        slot.maxLife = 1.65;
+        slot.x = (Math.random() - 0.5) * 14;
+        slot.y = 6.0 + Math.random() * 3.0;
+        slot.z = -20 + Math.random() * 22;
+        slot.vx = -2.2 + Math.random() * 1.8;
+        slot.vy = 14.2;
+        slot.vz = 6.0;
+        slot.color.set(Math.random() < 0.7 ? '#e0f2fe' : '#bae6fd');
+        slot.size = 0.55;
+      }
+    } else if (snap.miasmaActive && Math.random() < Math.min(0.42, dt * 16) * density) {
+      const slot = this.particles.find((p) => !p.active);
+      if (slot) {
+        slot.active = true;
+        slot.life = 0;
+        slot.maxLife = 1.1;
+        slot.x = (Math.random() - 0.5) * 14;
+        slot.y = 0.3 + Math.random() * 1.2;
+        slot.z = -24 + Math.random() * 26;
+        slot.vx = (Math.random() - 0.5) * 1.5;
+        slot.vy = 11.2;
+        slot.vz = 2.4;
+        slot.color.set(Math.random() < 0.5 ? '#c084fc' : '#a855f7');
+        slot.size = 0.54;
+      }
+    } else if (snap.lightningStormActive && Math.random() < Math.min(0.4, dt * 14) * density) {
+      const slot = this.particles.find((p) => !p.active);
+      if (slot) {
+        slot.active = true;
+        slot.life = 0;
+        slot.maxLife = 0.8;
+        slot.x = (Math.random() - 0.5) * 14;
+        slot.y = 1.8 + Math.random() * 3.0;
+        slot.z = -22 + Math.random() * 24;
+        slot.vx = (Math.random() - 0.5) * 2.5;
+        slot.vy = 10.5;
+        slot.vz = 4.5;
+        slot.color.set(Math.random() < 0.6 ? '#fde047' : '#38bdf8');
+        slot.size = 0.52;
       }
     }
 
@@ -3203,7 +3411,7 @@ export class BattleRenderer {
       new THREE.MeshBasicMaterial({
         color: '#facc15',
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.55,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -3212,6 +3420,98 @@ export class BattleRenderer {
     this.evoFootRing.rotation.x = -Math.PI / 2;
     this.evoFootRing.position.y = 0.05;
     this.captainEvoRig.add(this.evoFootRing);
+
+    const makeBanner = (col: string) =>
+      new THREE.Mesh(
+        new THREE.PlaneGeometry(0.24, 1.05),
+        new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide })
+      );
+    const banner1 = makeBanner('#dc2626');
+    const banner2 = makeBanner('#facc15');
+    banner1.position.set(-0.42, 1.45, 0.25);
+    banner2.position.set(0.42, 1.45, 0.25);
+    banner1.rotation.z = 0.2;
+    banner2.rotation.z = -0.2;
+    this.captainEvoRig.add(banner1, banner2);
+
+    const orbs: THREE.Mesh[] = [];
+    const orbGeo = new THREE.SphereGeometry(0.13, 10, 10);
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? '#38bdf8' : '#fde047',
+      });
+      const orb = new THREE.Mesh(orbGeo, mat);
+      this.captainEvoRig.add(orb);
+      orbs.push(orb);
+    }
+
+    const flameRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.92, 0.05, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: '#fb923c',
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    flameRing.position.set(0, 1.15, 0.35);
+    this.captainEvoRig.add(flameRing);
+
+    const taikoDrums: THREE.Mesh[] = [];
+    const drumGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12);
+    for (let i = 0; i < 6; i++) {
+      const drum = new THREE.Mesh(
+        drumGeo,
+        new THREE.MeshBasicMaterial({ color: '#fde047' })
+      );
+      drum.rotation.x = Math.PI / 2;
+      this.captainEvoRig.add(drum);
+      taikoDrums.push(drum);
+    }
+
+    const wingGeo = new THREE.PlaneGeometry(0.85, 0.42);
+    const wingMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const wingLeft = new THREE.Mesh(wingGeo, wingMat);
+    const wingRight = new THREE.Mesh(wingGeo, wingMat);
+    wingLeft.position.set(-0.78, 1.28, 0.25);
+    wingRight.position.set(0.78, 1.28, 0.25);
+    wingLeft.rotation.z = 0.42;
+    wingRight.rotation.z = -0.42;
+    this.captainEvoRig.add(wingLeft, wingRight);
+
+    const haloOuter = new THREE.Mesh(
+      new THREE.RingGeometry(1.25, 1.38, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#fef08a',
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    haloOuter.position.set(0, 1.3, 0.42);
+    this.captainEvoRig.add(haloOuter);
+
+    this.evoRigLayers = {
+      banner1,
+      banner2,
+      orbs,
+      flameRing,
+      taikoDrums,
+      wingLeft,
+      wingRight,
+      haloOuter,
+    };
+
     this.captainEvoRig.visible = false;
     this.scene.add(this.captainEvoRig);
   }
@@ -3219,32 +3519,75 @@ export class BattleRenderer {
   private updateCaptainEvolutionRig(
     dt: number,
     snap: FrameSnapshot,
-    tier: 0 | 1 | 2 | 3,
-    _effectiveScale: number,
+    tier: number,
+    effectiveScale: number,
     _capBob: number
   ): void {
     const show = snap.cameraMode === 'battle' && tier >= 1;
     this.captainEvoRig.visible = show;
     if (!show) return;
 
+    const rigScale = 0.9 + effectiveScale * 0.22;
     this.captainEvoRig.position.set(snap.playerX, 0.02, 0);
-    this.evoFootRing.rotation.z = snap.time * 2.8;
+    this.captainEvoRig.scale.setScalar(rigScale);
+    this.evoFootRing.rotation.z = snap.time * 2.4;
 
-    // 天下人：舞い上がる黄金粒子オーラ
-    if (tier >= 3 && Math.random() < Math.min(0.45, dt * 18)) {
+    const layers = this.evoRigLayers;
+    layers.banner1.visible = tier >= 2;
+    layers.banner2.visible = tier >= 3;
+    const orbCount = tier >= 10 ? 6 : tier >= 6 ? 4 : tier >= 4 ? 2 : 0;
+    for (let i = 0; i < layers.orbs.length; i++) {
+      const orb = layers.orbs[i];
+      orb.visible = i < orbCount;
+      if (orb.visible) {
+        const ang = snap.time * 2.8 + (i * Math.PI * 2) / Math.max(1, orbCount);
+        orb.position.set(Math.cos(ang) * 1.15, 0.95 + Math.sin(ang * 2) * 0.16, Math.sin(ang) * 0.65);
+      }
+    }
+
+    layers.flameRing.visible = tier >= 5;
+    if (layers.flameRing.visible) {
+      layers.flameRing.rotation.z = -snap.time * 1.8;
+      layers.flameRing.scale.setScalar(tier >= 8 ? 1.18 : 0.95);
+    }
+
+    layers.wingLeft.visible = tier >= 7;
+    layers.wingRight.visible = tier >= 7;
+    if (layers.wingLeft.visible) {
+      const flap = Math.sin(snap.time * 5.5) * 0.12;
+      layers.wingLeft.rotation.z = 0.42 + flap;
+      layers.wingRight.rotation.z = -0.42 - flap;
+    }
+
+    for (let i = 0; i < layers.taikoDrums.length; i++) {
+      const drum = layers.taikoDrums[i];
+      drum.visible = tier >= 9;
+      if (drum.visible) {
+        const ang = snap.time * 1.2 + (i * Math.PI * 2) / 6;
+        drum.position.set(Math.cos(ang) * 1.12, 1.3 + Math.sin(ang) * 0.85, 0.38);
+      }
+    }
+
+    layers.haloOuter.visible = tier >= 11;
+    if (layers.haloOuter.visible) {
+      layers.haloOuter.rotation.z = snap.time * 1.5;
+    }
+
+    // 高位進化（Tier 8+）：舞い上がる神光粒子オーラ
+    if (tier >= 8 && Math.random() < Math.min(0.45, dt * 16)) {
       const slot = this.particles.find((p) => !p.active);
       if (slot) {
         slot.active = true;
         slot.life = 0;
-        slot.maxLife = 0.5;
-        slot.x = snap.playerX + (Math.random() - 0.5) * 1.4;
-        slot.y = 0.25 + Math.random() * 0.45;
+        slot.maxLife = 0.55;
+        slot.x = snap.playerX + (Math.random() - 0.5) * 1.5;
+        slot.y = 0.25 + Math.random() * 0.55;
         slot.z = (Math.random() - 0.5) * 0.7;
         slot.vx = (Math.random() - 0.5) * 0.8;
         slot.vy = 5.5 + Math.random() * 3.5;
         slot.vz = (Math.random() - 0.5) * 0.8;
-        slot.size = 0.12;
-        slot.color.set(Math.random() < 0.7 ? '#facc15' : '#fef08a');
+        slot.size = 0.13;
+        slot.color.set(tier >= 11 ? '#7dd3fc' : Math.random() < 0.7 ? '#facc15' : '#fef08a');
       }
     }
   }

@@ -420,6 +420,82 @@ export class BossSystem {
       const dmg = 26 + boss.tier * 4;
       const ap = boss.tier >= 2;
 
+      // ボス固有の追加攻撃（丸避け＋レーン避けだけで終わらせない立体攻撃）
+      const bossId = boss.def.id;
+      if (bossId === 'molten_dread') {
+        dodgeSystem.spawnHazardPool({
+          x: playerX,
+          z: 0,
+          radius: 1.65,
+          poolKind: 'fire',
+          duration: 3.6,
+          damagePerTick: 9,
+        });
+      } else if (bossId === 'azure_valkyrie') {
+        for (const vx of [-3.2, 0, 3.2]) {
+          dodgeSystem.spawnEnemyBullet({
+            x: boss.x,
+            y: 1.6,
+            z: boss.z + 1.5,
+            vx,
+            vz: 14.5,
+            damage: Math.round(dmg * 0.6),
+            kind: 'fireball',
+            homing: 1.6,
+          });
+        }
+      } else if (bossId === 'yukionna') {
+        dodgeSystem.spawnRectHazard({
+          x: playerX,
+          z: 0,
+          width: 1.6,
+          length: 14,
+          damage: Math.round(dmg * 0.85),
+          countdown: 1.45,
+          armorPiercing: ap,
+          withSafeLane: false,
+          kind: 'slash_cross',
+          angle: boss.patternIndex % 2 === 0 ? 0.5 : -0.5,
+          spawnPoolOnImpact: 'ice',
+        });
+        for (const vx of [-2.4, 2.4]) {
+          dodgeSystem.spawnEnemyBullet({
+            x: boss.x + Math.sign(vx) * 1.4,
+            y: 1.5,
+            z: boss.z + 1.2,
+            vx,
+            vz: 15.5,
+            damage: Math.round(dmg * 0.55),
+            kind: 'ice',
+          });
+        }
+      } else if (bossId === 'shuten_doji') {
+        dodgeSystem.spawnRectHazard({
+          x: playerX,
+          z: 0,
+          width: 2.35,
+          length: 14,
+          damage: Math.round(dmg * 1.05),
+          countdown: 1.45,
+          armorPiercing: ap,
+          withSafeLane: false,
+          kind: 'charge_lane',
+          spawnPoolOnImpact: 'poison',
+        });
+      } else if (bossId === 'daitengu') {
+        for (const vx of [-3.8, -1.3, 1.3, 3.8]) {
+          dodgeSystem.spawnEnemyBullet({
+            x: boss.x,
+            y: 1.75,
+            z: boss.z + 1.4,
+            vx,
+            vz: 17.0,
+            damage: Math.round(dmg * 0.62),
+            kind: 'wind',
+          });
+        }
+      }
+
       if (pattern === 0) {
         // 1. 安全スロット絞り込み（4〜5レーン赤帯＋1〜2レーン緑安全）
         const safeCount = boss.tier >= 3 && rng.next() < 0.65 ? 1 : 2;

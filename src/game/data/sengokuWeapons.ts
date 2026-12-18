@@ -1,4 +1,4 @@
-import type { BulletSpriteKind, SengokuWeaponId } from './types';
+import type { BulletSpriteKind, RelicId, SengokuWeaponId } from './types';
 
 export interface SengokuWeaponDef {
   id: SengokuWeaponId;
@@ -10,9 +10,13 @@ export interface SengokuWeaponDef {
   spriteKey: BulletSpriteKind;
   baseCooldownSec: number;
   baseDamageMul: number;
+  evolutionRelicId: RelicId;
   awakeningName: string;
   awakeningDesc: string;
 }
+
+/** 武器蔵で解放済みの武器に対する永続威力ボーナス (+15%) */
+export const ARMORY_MASTERY_DAMAGE_BONUS = 0.15;
 
 export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
   {
@@ -25,8 +29,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_slash',
     baseCooldownSec: 0.42,
     baseDamageMul: 1.0,
+    evolutionRelicId: 'relic_magatama',
     awakeningName: '蒼鷹天翔斬',
-    awakeningDesc: '斬撃幅と貫通数が激増し、二連太刀波へ進化。',
+    awakeningDesc: '【蒼玉の勾玉】で合体進化：極大二連太刀波と全貫通斬撃へ昇華。',
   },
   {
     id: 'weapon_matchlock',
@@ -38,8 +43,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_matchlock',
     baseCooldownSec: 0.24,
     baseDamageMul: 0.78,
+    evolutionRelicId: 'relic_tengu_fan',
     awakeningName: '三段撃・金剛弾',
-    awakeningDesc: '火縄三連斉射へ覚醒し、深紅鳥居を瞬時に浄化する。',
+    awakeningDesc: '【風神の団扇】で合体進化：疾風三連斉射へ覚醒し深紅鳥居を瞬時に浄化。',
   },
   {
     id: 'weapon_hama_bow',
@@ -51,8 +57,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_bow',
     baseCooldownSec: 0.56,
     baseDamageMul: 0.96,
+    evolutionRelicId: 'relic_fox_mask',
     awakeningName: '神域追尾連矢',
-    awakeningDesc: '同時発射矢数が増加し、弱点や大妖怪を執拗に撃ち抜く。',
+    awakeningDesc: '【妖狐の面】で合体進化：必殺追尾三連矢が大妖怪の弱点を撃ち抜く。',
   },
   {
     id: 'weapon_fuma_shuriken',
@@ -64,8 +71,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_shuriken',
     baseCooldownSec: 0.52,
     baseDamageMul: 0.85,
+    evolutionRelicId: 'relic_prayer_beads',
     awakeningName: '風魔八方車',
-    awakeningDesc: '跳弾回数と回転刃径が倍増し、戦場を駆け巡る。',
+    awakeningDesc: '【金剛数珠】で合体進化：巨大刃が倍速連跳し戦場を切り裂く。',
   },
   {
     id: 'weapon_onibi_cannon',
@@ -77,8 +85,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_cannon',
     baseCooldownSec: 1.05,
     baseDamageMul: 1.85,
+    evolutionRelicId: 'relic_thunder_drum',
     awakeningName: '業火連装大筒',
-    awakeningDesc: '爆破半径が拡大し、ツイン榴弾で一面を焼け野原にする。',
+    awakeningDesc: '【雷神の巴太鼓】で合体進化：ツイン大口径榴弾で一面を焼け野原にする。',
   },
   {
     id: 'weapon_naginata',
@@ -90,8 +99,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_naginata',
     baseCooldownSec: 0.16,
     baseDamageMul: 0.58,
+    evolutionRelicId: 'relic_demon_horn',
     awakeningName: '双龍旋風陣',
-    awakeningDesc: '回転光刃が増え、外周まで薙ぎ払う鉄壁の刃となる。',
+    awakeningDesc: '【修羅の鬼角】で合体進化：5連光刃が高速旋回し鉄壁の防衛刃となる。',
   },
   {
     id: 'weapon_raijin_blade',
@@ -103,8 +113,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_lightning',
     baseCooldownSec: 0.92,
     baseDamageMul: 1.35,
+    evolutionRelicId: 'relic_thunder_drum',
     awakeningName: '天雷鳴神斬',
-    awakeningDesc: '極太稲妻が二重落下し、連鎖範囲が全戦場へ広がる。',
+    awakeningDesc: '【雷神の巴太鼓】で合体進化：極太雷柱が二重落下し全戦場へ連鎖感電。',
   },
   {
     id: 'weapon_kusarigama',
@@ -116,8 +127,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_kusarigama',
     baseCooldownSec: 0.68,
     baseDamageMul: 1.05,
+    evolutionRelicId: 'relic_fox_mask',
     awakeningName: '黒燕双舞鎌',
-    awakeningDesc: '二振りの鎖鎌が交叉往復し、帰り刃の威力がさらに上昇。',
+    awakeningDesc: '【妖狐の面】で合体進化：二振りの鎌が交叉往復し戻り刃で確定会心級威力。',
   },
   {
     id: 'weapon_onibi_pool',
@@ -129,8 +141,9 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_firepool',
     baseCooldownSec: 2.1,
     baseDamageMul: 0.65,
+    evolutionRelicId: 'relic_spirit_bell',
     awakeningName: '煉獄鬼火大陣',
-    awakeningDesc: '設置陣の規模と燃焼威力が跳ね上がり、進軍を完全に封じる。',
+    awakeningDesc: '【鎮魂の鈴】で合体進化：巨大な魂火陣が進軍を完全に焼き止める。',
   },
   {
     id: 'weapon_ofuda',
@@ -142,8 +155,94 @@ export const SENGOKU_WEAPONS: SengokuWeaponDef[] = [
     spriteKey: 'weapon_ofuda',
     baseCooldownSec: 0.58,
     baseDamageMul: 0.72,
+    evolutionRelicId: 'relic_prayer_beads',
     awakeningName: '五芒星封印札',
-    awakeningDesc: '七方向広域霊符へと進化し、高会心で敵陣を焼き払う。',
+    awakeningDesc: '【金剛数珠】で合体進化：七方向貫通霊符へと昇華し左右陣を鉄壁防衛。',
+  },
+  // === 新規6種 ===
+  {
+    id: 'weapon_odachi',
+    name: '大太刀・雲切',
+    shortTag: '広幅重斬撃',
+    description: '橋の横幅を広く薙ぎ払う極大の蒼金斬撃波。重装の大鬼さえ豪快に斬り伏せる。',
+    unlockCost: 220,
+    accentColor: '#38bdf8',
+    spriteKey: 'weapon_odachi',
+    baseCooldownSec: 1.15,
+    baseDamageMul: 1.95,
+    evolutionRelicId: 'relic_magatama',
+    awakeningName: '雲切・天地両断',
+    awakeningDesc: '【蒼玉の勾玉】で合体進化：極太二連大斬撃で前方の妖怪を丸ごと両断。',
+  },
+  {
+    id: 'weapon_horokudama',
+    name: '焙烙玉・紅蓮',
+    shortTag: '投擲3連爆破',
+    description: '放物線を描いて敵集団へ和風手榴弾を投擲し、着弾点から3連の紅蓮爆風を起こす。',
+    unlockCost: 210,
+    accentColor: '#fb923c',
+    spriteKey: 'weapon_horokudama',
+    baseCooldownSec: 1.25,
+    baseDamageMul: 1.45,
+    evolutionRelicId: 'relic_gunpowder_scroll',
+    awakeningName: '業火焙烙・焦土',
+    awakeningDesc: '【秘伝火薬巻物】で合体進化：着弾時に五連爆風と持続燃焼を撒き散らす。',
+  },
+  {
+    id: 'weapon_tessen',
+    name: '鉄扇・疾風',
+    shortTag: '強ノックバック竜巻',
+    description: '蒼翠の竜巻衝撃波を3方向へ扇状に放ち、迫り来る妖怪群を強烈に押し返す。',
+    unlockCost: 165,
+    accentColor: '#2dd4bf',
+    spriteKey: 'weapon_tessen',
+    baseCooldownSec: 0.72,
+    baseDamageMul: 0.88,
+    evolutionRelicId: 'relic_tengu_fan',
+    awakeningName: '風神鉄扇・大嵐',
+    awakeningDesc: '【風神の団扇】で合体進化：五方向の大嵐衝撃波が敵陣を奥まで吹き飛ばす。',
+  },
+  {
+    id: 'weapon_curse_flute',
+    name: '呪詛笛・百鬼',
+    shortTag: '音波弱体＋呪い',
+    description: '広がる紫の音波輪が敵を包み込み、被ダメージ+35%の脆弱状態と鈍足・呪い傷を刻む。',
+    unlockCost: 195,
+    accentColor: '#c084fc',
+    spriteKey: 'weapon_flute',
+    baseCooldownSec: 1.45,
+    baseDamageMul: 0.92,
+    evolutionRelicId: 'relic_gunpowder_scroll',
+    awakeningName: '百鬼夜行・魂奪曲',
+    awakeningDesc: '【秘伝火薬巻物】で合体進化：二重呪詛波が敵の装甲を砕き大爆発を誘発。',
+  },
+  {
+    id: 'weapon_kasha_wheel',
+    name: '火車輪・業炎',
+    shortTag: '橋内壁反射車輪',
+    description: '燃え盛る鉄車輪を斜め前方へ放ち、橋の左右欄干で跳ね返りながら多数の敵を轢き潰す。',
+    unlockCost: 230,
+    accentColor: '#f97316',
+    spriteKey: 'weapon_kasha',
+    baseCooldownSec: 1.18,
+    baseDamageMul: 1.32,
+    evolutionRelicId: 'relic_demon_horn',
+    awakeningName: '地獄火車・煉獄輪',
+    awakeningDesc: '【修羅の鬼角】で合体進化：双発の巨大煉獄車輪が高速反射し全てを焼き払う。',
+  },
+  {
+    id: 'weapon_kagura_bell',
+    name: '神楽鈴・天照',
+    shortTag: '神光柱＋回復支援',
+    description: '天から黄金の神光柱を降らせて敵を浄化し、発動ごとに将軍の体力を微回復する霊具。',
+    unlockCost: 240,
+    accentColor: '#fde047',
+    spriteKey: 'weapon_kagura',
+    baseCooldownSec: 1.65,
+    baseDamageMul: 1.55,
+    evolutionRelicId: 'relic_spirit_bell',
+    awakeningName: '天照神楽・八咫鏡',
+    awakeningDesc: '【鎮魂の鈴】で合体進化：三柱の神光が同時降臨し、火力と再生力を極める。',
   },
 ];
 

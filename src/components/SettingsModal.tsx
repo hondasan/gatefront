@@ -132,6 +132,26 @@ export function SettingsModal({ onQualityChange }: SettingsModalProps) {
             </button>
           </div>
 
+          <div className="flex items-center justify-between rounded-lg border border-sky-400/20 bg-slate-900/75 px-3.5 py-2.5">
+            <div>
+              <div className="font-bold text-white">視覚軽減（フラッシュ抑制）</div>
+              <div className="text-[11px] text-slate-400">画面明滅・発光を抑えて目に優しくする</div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                gameStore.updateSettings({ reducedFlash: !(settings.reducedFlash ?? true) })
+              }
+              className={`rounded-lg px-3 py-1 text-xs font-black ${
+                settings.reducedFlash ?? true
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-slate-700 text-slate-200'
+              }`}
+            >
+              {settings.reducedFlash ?? true ? 'オン' : 'オフ'}
+            </button>
+          </div>
+
           {/* セーブデータ初期化 */}
           <div className="border-t border-sky-400/20 pt-3">
             {confirmReset ? (

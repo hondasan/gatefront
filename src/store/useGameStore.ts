@@ -76,6 +76,8 @@ export function createInitialHudState(): HudState {
     aceChips: [],
     growthPoints: 0,
     captainEvolutionTier: 0,
+    captainTitle: '若武者',
+    nextEvolutionProgress: 0,
     rogueSkills: [],
     activeMutator: null,
     bossHud: null,
@@ -97,6 +99,7 @@ export function createInitialHudState(): HudState {
         accentColor: '#facc15',
       },
     ],
+    equippedRelics: [],
     activeContracts: [],
     factionBannerToast: null,
     synergyToast: null,
@@ -194,6 +197,7 @@ class GameStore {
   updateSettings(patch: {
     muted?: boolean;
     bgmEnabled?: boolean;
+    reducedFlash?: boolean;
     quality?: QualityPreset;
     showKeyGuide?: boolean;
   }): void {

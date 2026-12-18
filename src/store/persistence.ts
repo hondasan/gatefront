@@ -59,6 +59,7 @@ export function createInitialSaveData(): GatefrontSaveData {
       settings: {
         muted: false,
         bgmEnabled: true,
+        reducedFlash: true,
         quality: 'medium',
         language: 'ja',
         showKeyGuide: true,
@@ -172,6 +173,8 @@ export function sanitizeSaveData(raw: unknown): GatefrontSaveData {
       settings: {
         muted: Boolean(settings.muted),
         bgmEnabled: settings.bgmEnabled !== undefined ? Boolean(settings.bgmEnabled) : true,
+        reducedFlash:
+          settings.reducedFlash !== undefined ? Boolean(settings.reducedFlash) : true,
         quality:
           settings.quality === 'low' ||
           settings.quality === 'medium' ||

@@ -1,7 +1,7 @@
 import { Flame, Home, Play, Settings, Shield } from 'lucide-react';
 import { gameEngine } from '../game/engine/GameEngine';
 import { gameStore, useGameStore } from '../store/useGameStore';
-import { EquipmentIcon, KobanIcon, SengokuWeaponIcon } from './EquipmentIcons';
+import { EquipmentIcon, KobanIcon, RelicIcon, SengokuWeaponIcon } from './EquipmentIcons';
 
 export function PauseModal() {
   const hud = useGameStore((s) => s.hud);
@@ -19,7 +19,9 @@ export function PauseModal() {
         {/* 一時停止メニュー内のみ表示の詳細軍勢ステータス */}
         <div className="mt-3.5 rounded-xl border border-amber-400/25 bg-stone-900/85 p-3 text-left">
           <div className="mb-2 flex items-center justify-between text-[11px] font-black text-amber-300">
-            <span>軍勢詳細ステータス</span>
+            <span>
+              軍勢詳細 ・ {hud.captainTitle ?? '若武者'} (進化 {hud.captainEvolutionTier}/11)
+            </span>
             <span className="inline-flex items-center gap-1 font-mono">
               <KobanIcon className="h-3.5 w-3.5" />
               {hud.kobanTotal.toLocaleString()} 両
@@ -77,6 +79,27 @@ export function PauseModal() {
                     >
                       {w.awakened ? '奥義' : `Lv.${w.level}`}
                     </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 秘宝 */}
+          {(hud.equippedRelics?.length ?? 0) > 0 && (
+            <div className="mt-2 border-t border-stone-800 pt-2">
+              <div className="mb-1 text-[10px] font-bold text-slate-400">
+                所持秘宝 ({hud.equippedRelics?.length ?? 0}/6)
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {hud.equippedRelics!.map((r) => (
+                  <div
+                    key={r.id}
+                    className="inline-flex items-center gap-1 rounded border border-cyan-400/35 bg-stone-950/85 px-1.5 py-0.5 text-[10px] text-cyan-100"
+                  >
+                    <RelicIcon relicId={r.id} className="h-3.5 w-3.5" />
+                    <span>{r.name}</span>
+                    <span className="font-mono text-amber-300">Lv.{r.level}</span>
                   </div>
                 ))}
               </div>

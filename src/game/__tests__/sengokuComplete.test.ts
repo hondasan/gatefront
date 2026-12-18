@@ -91,7 +91,7 @@ describe('戦国×妖怪 2.5D 完成版システム統合テスト', () => {
     const boss = new BossSystem();
     const rng = new SeededRandom(777);
 
-    expect(SENGOKU_WEAPONS).toHaveLength(10);
+    expect(SENGOKU_WEAPONS).toHaveLength(16);
 
     // 初期装備を蒼鷹にセットし、6枠まで追加
     combat.equippedWeapons = [{ id: 'weapon_katana_soyo', level: 1, awakened: false }];
@@ -225,7 +225,10 @@ describe('戦国×妖怪 2.5D 完成版システム統合テスト', () => {
     expect(getStageForDistance(100).stage.name).toContain('壱ノ陣');
     expect(getStageForDistance(900).stage.name).toContain('弐ノ陣');
     expect(getStageForDistance(1700).stage.name).toContain('参ノ陣');
-    expect(getStageForDistance(2600).stage.name).toContain('終ノ陣');
+    expect(getStageForDistance(2600).stage.name).toContain('肆ノ陣');
+    expect(getStageForDistance(3400).stage.name).toContain('伍ノ陣');
+    expect(getStageForDistance(4100).stage.name).toContain('陸ノ陣');
+    expect(getStageForDistance(4700).stage.name).toContain('終ノ陣');
 
     const encounters = new EncounterSystem();
     const combat = new CombatSystem();

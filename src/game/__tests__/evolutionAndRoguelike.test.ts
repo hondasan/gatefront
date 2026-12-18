@@ -13,15 +13,15 @@ describe('Captain Evolution, Rogue Skills & Random Events', () => {
     combat.reset(5);
 
     const t0 = combat.getVisualSquad(0, 'soldier_assault', 0);
-    const t1 = combat.getVisualSquad(0, 'soldier_assault', 1);
-    const t2 = combat.getVisualSquad(0, 'soldier_assault', 2);
     const t3 = combat.getVisualSquad(0, 'soldier_assault', 3);
+    const t6 = combat.getVisualSquad(0, 'soldier_assault', 6);
+    const t11 = combat.getVisualSquad(0, 'soldier_assault', 11);
 
     expect(t0[0].z).toBeCloseTo(0.72, 2);
-    expect(t1[0].z - t0[0].z).toBeCloseTo(0.3, 2);
-    expect(t2[0].z - t0[0].z).toBeCloseTo(0.6, 2);
-    expect(t3[0].z - t0[0].z).toBeCloseTo(0.9, 2);
-    expect(t3.every((s) => Math.abs(s.x) <= 1.15 + 1e-6)).toBe(true);
+    expect(t3[0].z - t0[0].z).toBeCloseTo(0.285, 2);
+    expect(t6[0].z - t0[0].z).toBeCloseTo(0.57, 2);
+    expect(t11[0].z - t0[0].z).toBeCloseTo(1.045, 2);
+    expect(t11.every((s) => Math.abs(s.x) <= 1.15 + 1e-6)).toBe(true);
   });
 
   it('4種ローグライトスキル（連鎖電撃・8連ミサイル・オービタルレーザー・分裂跳弾）が機能する', () => {

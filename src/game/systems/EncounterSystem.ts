@@ -69,6 +69,10 @@ export interface ActiveEnemy {
   shielded: boolean;
   shieldBreakHold: number;
   attackCooldown: number;
+  vulnTimer?: number;
+  hitFlashCooldown?: number;
+  chargeState?: 'idle' | 'telegraph' | 'rush';
+  chargeTimer?: number;
 }
 
 export type MiniChallengeKind =
@@ -94,6 +98,10 @@ export interface ActiveEncounterNode {
 }
 
 export interface EnemyAttackEvent {
+  attackKind?: 'circle' | 'charge_lane' | 'bullet_fan' | 'slash_cross' | 'pool_zone';
+  bulletKind?: 'firearrow' | 'fireball' | 'ice' | 'wind';
+  poolKind?: 'fire' | 'poison' | 'ice';
+  angle?: number;
   fromX: number;
   fromY: number;
   fromZ: number;
@@ -198,12 +206,20 @@ export class EncounterSystem {
       scale: params.scale ?? 1.0,
       shielded: params.shielded ?? false,
       shieldBreakHold: 0,
+      vulnTimer: 0,
+      hitFlashCooldown: 0,
+      chargeState: 'idle',
+      chargeTimer: 0,
       attackCooldown:
         params.attackCooldown ??
         (params.kind === 'drone' ||
         params.kind === 'tank' ||
         params.kind === 'mech' ||
-        params.kind === 'miniboss'
+        params.kind === 'miniboss' ||
+        params.kind === 'boar_oni' ||
+        params.kind === 'onmyoji_yokai' ||
+        params.kind === 'tengu_scout' ||
+        params.kind === 'kasha_chariot'
           ? 1.65
           : 3.1),
     };
@@ -436,20 +452,106 @@ export class EncounterSystem {
           });
         }
       } else {
-        // 鬼の突撃隊：速い赤鬼の突進
+        // 鬼の突撃隊：赤鬼＋突進猪鬼＋鎌鼬挟み撃ち
         const rushXs = [-3.2, -1.4, 1.4, 3.2];
         for (let i = 0; i < rushXs.length; i++) {
+          const useBoar = distance >= 90 && (i === 1 || i === 2);
           this.spawnEnemy({
-            kind: 'robot',
+            kind: useBoar ? 'boar_oni' : 'robot',
             x: rushXs[i],
             z: -56 - i * 0.9,
-            vz: 9.4 + (tier - 1) * 0.2,
-            maxHp: Math.round(24 * hpScale),
-            scoreValue: 135,
-            supportValue: 3.5,
-            contactDamage: 18 + tier * 2,
-            scale: 1.02,
+            vz: (useBoar ? 7.2 : 9.2) + (tier - 1) * 0.2,
+            maxHp: Math.round((useBoar ? 38 : 24) * hpScale),
+            scoreValue: useBoar ? 180 : 135,
+            supportValue: useBoar ? 4.2 : 3.5,
+            contactDamage: (useBoar ? 24 : 18) + tier * 2,
+            scale: useBoar ? 1.12 : 1.02,
+            attackCooldown: useBoar ? 1.55 : 2.8,
           });
+        }
+        if (distance >= 180) {
+          for (const sx of [-4.0, 4.0]) {
+            this.spawnEnemy({
+              kind: 'kamaitachi',
+              x: sx,
+              z: -54,
+              vx: sx < 0 ? 2.4 : -2.4,
+              vz: 10.2,
+              maxHp: Math.round(25 * hpScale),
+              scoreValue: 165,
+              supportValue: 3.8,
+              contactDamage: 18 + tier * 2,
+              scale: 0.98,
+            });
+          }
+        }
+      }
+      // 中盤〜後半の特徴ある妖魔隊追加ウェーブ
+      if (distance >= 150 && rng.next() < 0.52) {
+        const sp = rng.next();
+        if (sp < 0.34) {
+          // 妖術師（滞空3WAY妖弾＆毒沼ゾーン）
+          for (const ox of [-2.4, 2.4]) {
+            this.spawnEnemy({
+              kind: 'onmyoji_yokai',
+              x: ox,
+              y: 1.55,
+              z: -55,
+              vx: ox < 0 ? 1.6 : -1.6,
+              vz: 6.8,
+              maxHp: Math.round(34 * hpScale),
+              scoreValue: 210,
+              supportValue: 4.5,
+              contactDamage: 16 + tier * 2,
+              scale: 1.04,
+              attackCooldown: 1.5,
+            });
+          }
+        } else if (sp < 0.68) {
+          // 天狗衆（斜めスイープ＋十字斬撃帯）＆火車（壁反射＋業火跡）
+          this.spawnEnemy({
+            kind: 'tengu_scout',
+            x: rng.next() < 0.5 ? -3.4 : 3.4,
+            y: 1.9,
+            z: -54,
+            vx: rng.next() < 0.5 ? 2.8 : -2.8,
+            vz: 8.8,
+            maxHp: Math.round(32 * hpScale),
+            scoreValue: 200,
+            supportValue: 4.4,
+            contactDamage: 18 + tier * 2,
+            scale: 1.05,
+            attackCooldown: 1.6,
+          });
+          this.spawnEnemy({
+            kind: 'kasha_chariot',
+            x: laneCenter,
+            z: -56,
+            vx: laneCenter < 0 ? 4.2 : -4.2,
+            vz: 9.2,
+            maxHp: Math.round(44 * hpScale),
+            scoreValue: 230,
+            supportValue: 5.0,
+            contactDamage: 22 + tier * 2,
+            scale: 1.08,
+            attackCooldown: 1.85,
+          });
+        } else {
+          // 氷傀儡（高耐久＋撃破時氷結ゾーン）
+          for (const ix of [-2.2, 2.2]) {
+            this.spawnEnemy({
+              kind: 'ice_golem',
+              x: ix,
+              z: -56,
+              vz: 6.5,
+              maxHp: Math.round(52 * hpScale),
+              scoreValue: 220,
+              supportValue: 4.8,
+              contactDamage: 22 + tier * 2,
+              scale: 1.15,
+              attackCooldown: 1.9,
+            });
+          }
         }
       }
     } else if (roll < 0.80) {
@@ -704,7 +806,13 @@ export class EncounterSystem {
 
     const survivingEnemies: ActiveEnemy[] = [];
     for (const enemy of this.enemies) {
-      if (enemy.hitFlash > 0) enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 6);
+      if (enemy.hitFlashCooldown && enemy.hitFlashCooldown > 0) {
+        enemy.hitFlashCooldown = Math.max(0, enemy.hitFlashCooldown - dt);
+      }
+      if (enemy.vulnTimer && enemy.vulnTimer > 0) {
+        enemy.vulnTimer = Math.max(0, enemy.vulnTimer - dt);
+      }
+      if (enemy.hitFlash > 0) enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 7);
       if (enemy.hitBounce > 0) enemy.hitBounce = Math.max(0, enemy.hitBounce - dt * 10);
       if (enemy.burnTimer > 0) {
         enemy.burnTimer = Math.max(0, enemy.burnTimer - dt);
@@ -775,47 +883,174 @@ export class EncounterSystem {
           Math.min(4.4, enemy.x + enemy.vx * speedScale * dt + Math.sin(enemy.age * 4.2 + enemy.id) * 0.9 * dt)
         );
         if (Math.abs(enemy.x) >= 4.35) enemy.vx *= -1;
+      } else if (enemy.kind === 'kamaitachi') {
+        // 左右端から弧を描いて自機位置へ鋭く挟み込む
+        const pull = Math.sign(playerX - enemy.x) * 2.8 * speedScale * dt;
+        enemy.x = Math.max(-4.4, Math.min(4.4, enemy.x + enemy.vx * 0.4 * speedScale * dt + pull));
+      } else if (enemy.kind === 'onmyoji_yokai' || enemy.kind === 'tengu_scout') {
+        enemy.x = Math.max(-4.3, Math.min(4.3, enemy.x + enemy.vx * speedScale * dt));
+        if (Math.abs(enemy.x) >= 4.25) enemy.vx *= -1;
+      } else if (enemy.kind === 'kasha_chariot') {
+        enemy.x = Math.max(-4.35, Math.min(4.35, enemy.x + enemy.vx * speedScale * dt));
+        if (Math.abs(enemy.x) >= 4.3) enemy.vx *= -1;
+      } else if (enemy.kind === 'boar_oni') {
+        if (enemy.chargeState === 'telegraph') {
+          enemy.chargeTimer = (enemy.chargeTimer ?? 0) - dt;
+          if (enemy.chargeTimer <= 0) {
+            enemy.chargeState = 'rush';
+          }
+        }
+        enemy.x = Math.max(-4.4, Math.min(4.4, enemy.x + enemy.vx * speedScale * dt));
       } else {
         enemy.x = Math.max(-4.5, Math.min(4.5, enemy.x + enemy.vx * speedScale * dt));
         if (Math.abs(enemy.x) >= 4.45) enemy.vx *= -1;
       }
-      enemy.z += enemy.vz * speedScale * dt;
 
-      // 遠距離赤帯攻撃（140m〜の妖弓兵・赤鬼・大鬼武者）
+      if (enemy.kind === 'boar_oni') {
+        const effVz =
+          enemy.chargeState === 'rush'
+            ? 24.0
+            : enemy.chargeState === 'telegraph'
+              ? 1.2
+              : enemy.vz;
+        enemy.z += effVz * speedScale * dt;
+      } else {
+        enemy.z += enemy.vz * speedScale * dt;
+      }
+
+      // 多彩な攻撃バリエーション（突進レーン / 扇状弾幕 / 十字斬撃帯 / 残留ゾーン / 赤円）
       const canShoot =
         enemy.kind === 'drone' ||
         enemy.kind === 'tank' ||
         enemy.kind === 'mech' ||
         enemy.kind === 'miniboss' ||
+        enemy.kind === 'boar_oni' ||
+        enemy.kind === 'onmyoji_yokai' ||
+        enemy.kind === 'tengu_scout' ||
+        enemy.kind === 'ice_golem' ||
+        enemy.kind === 'kasha_chariot' ||
         (enemy.kind === 'robot' && (distance >= 140 || tier >= 2));
       if (
         canShoot &&
         enemy.z >= -42 &&
-        enemy.z <= -10 &&
-        outcome.enemyAttacks.length === 0
+        enemy.z <= -9 &&
+        outcome.enemyAttacks.length < 2
       ) {
         enemy.attackCooldown -= dt;
         if (enemy.attackCooldown <= 0) {
-          enemy.attackCooldown = enemy.isElite ? 2.1 : 2.75;
-          outcome.enemyAttacks.push({
-            fromX: enemy.x,
-            fromY: enemy.y + 0.9 * enemy.scale,
-            fromZ: enemy.z,
-            targetX: Math.max(-4.1, Math.min(4.1, playerX)),
-            targetZ: 0,
-            radius: enemy.isElite ? 1.85 : 1.55,
-            countdown: enemy.isElite
-              ? tier <= 2
-                ? 1.55
-                : 1.25
-              : tier <= 2
-                ? 1.65
-                : 1.35,
-            damage:
-              (enemy.isElite ? 22 : 16) +
-              (tier - 1) * 3,
-            armorPiercing: tier >= 2 && enemy.isElite,
-          });
+          enemy.attackCooldown = enemy.isElite ? 2.1 : 2.65;
+          const baseDmg = (enemy.isElite ? 22 : 15) + (tier - 1) * 3;
+          const ap = tier >= 2 && enemy.isElite;
+
+          if (enemy.kind === 'boar_oni' && enemy.chargeState === 'idle') {
+            enemy.chargeState = 'telegraph';
+            enemy.chargeTimer = 1.25;
+            outcome.enemyAttacks.push({
+              attackKind: 'charge_lane',
+              fromX: enemy.x,
+              fromY: 0.9,
+              fromZ: enemy.z,
+              targetX: enemy.x,
+              targetZ: 0,
+              radius: 1.5,
+              countdown: 1.25,
+              damage: baseDmg + 6,
+              armorPiercing: ap,
+            });
+          } else if (enemy.kind === 'onmyoji_yokai') {
+            const usePool = (enemy.id + Math.floor(enemy.age)) % 2 === 1;
+            outcome.enemyAttacks.push({
+              attackKind: usePool ? 'pool_zone' : 'bullet_fan',
+              bulletKind: 'fireball',
+              poolKind: 'poison',
+              fromX: enemy.x,
+              fromY: 1.4,
+              fromZ: enemy.z,
+              targetX: Math.max(-4.1, Math.min(4.1, playerX)),
+              targetZ: 0,
+              radius: 1.65,
+              countdown: 1.45,
+              damage: baseDmg,
+              armorPiercing: false,
+            });
+          } else if (enemy.kind === 'tengu_scout') {
+            const useSlash = (enemy.id + Math.floor(enemy.age)) % 2 === 0;
+            outcome.enemyAttacks.push({
+              attackKind: useSlash ? 'slash_cross' : 'bullet_fan',
+              bulletKind: 'wind',
+              angle: useSlash ? (enemy.x < 0 ? 0.45 : -0.45) : 0,
+              fromX: enemy.x,
+              fromY: 1.7,
+              fromZ: enemy.z,
+              targetX: Math.max(-4.1, Math.min(4.1, playerX)),
+              targetZ: 0,
+              radius: 1.5,
+              countdown: 1.35,
+              damage: baseDmg,
+              armorPiercing: false,
+            });
+          } else if (enemy.kind === 'ice_golem') {
+            outcome.enemyAttacks.push({
+              attackKind: 'bullet_fan',
+              bulletKind: 'ice',
+              fromX: enemy.x,
+              fromY: 1.1,
+              fromZ: enemy.z,
+              targetX: Math.max(-4.1, Math.min(4.1, playerX)),
+              targetZ: 0,
+              radius: 1.4,
+              countdown: 1.4,
+              damage: baseDmg,
+              armorPiercing: false,
+            });
+          } else if (enemy.kind === 'kasha_chariot') {
+            outcome.enemyAttacks.push({
+              attackKind: 'pool_zone',
+              poolKind: 'fire',
+              fromX: enemy.x,
+              fromY: 0.7,
+              fromZ: enemy.z,
+              targetX: enemy.x,
+              targetZ: 0,
+              radius: 1.5,
+              countdown: 1.2,
+              damage: baseDmg,
+              armorPiercing: false,
+            });
+          } else if (enemy.kind === 'drone' && (enemy.id + tier) % 2 === 0) {
+            outcome.enemyAttacks.push({
+              attackKind: 'bullet_fan',
+              bulletKind: 'firearrow',
+              fromX: enemy.x,
+              fromY: enemy.y + 0.9 * enemy.scale,
+              fromZ: enemy.z,
+              targetX: Math.max(-4.1, Math.min(4.1, playerX)),
+              targetZ: 0,
+              radius: 1.45,
+              countdown: 1.4,
+              damage: baseDmg,
+              armorPiercing: ap,
+            });
+          } else {
+            outcome.enemyAttacks.push({
+              attackKind: 'circle',
+              fromX: enemy.x,
+              fromY: enemy.y + 0.9 * enemy.scale,
+              fromZ: enemy.z,
+              targetX: Math.max(-4.1, Math.min(4.1, playerX)),
+              targetZ: 0,
+              radius: enemy.isElite ? 1.85 : 1.55,
+              countdown: enemy.isElite
+                ? tier <= 2
+                  ? 1.55
+                  : 1.25
+                : tier <= 2
+                  ? 1.65
+                  : 1.35,
+              damage: baseDmg,
+              armorPiercing: ap,
+            });
+          }
         }
       }
 

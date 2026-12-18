@@ -5,6 +5,7 @@ import {
   CaptainAvatarIcon,
   EquipmentIcon,
   KobanIcon,
+  RelicIcon,
   SengokuWeaponIcon,
 } from './EquipmentIcons';
 
@@ -56,20 +57,20 @@ export function GameHUD() {
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-2 sm:p-3.5">
       {hud.screenFlash && hud.screenFlash.intensity > 0.01 && (
         <div
-          className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-75"
+          className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-100"
           style={{
-            opacity: hud.screenFlash.intensity,
+            opacity: hud.screenFlash.intensity * 0.35,
             background:
               hud.screenFlash.tone === 'damage'
-                ? 'radial-gradient(circle, transparent 48%, rgba(239,68,68,0.62) 100%)'
+                ? 'radial-gradient(circle, transparent 58%, rgba(239,68,68,0.45) 100%)'
                 : hud.screenFlash.tone === 'cyan'
-                  ? 'radial-gradient(circle, transparent 42%, rgba(56,189,248,0.52) 100%)'
-                  : 'radial-gradient(circle, transparent 42%, rgba(250,204,21,0.55) 100%)',
+                  ? 'radial-gradient(circle, transparent 56%, rgba(56,189,248,0.36) 100%)'
+                  : 'radial-gradient(circle, transparent 56%, rgba(250,204,21,0.38) 100%)',
           }}
         />
       )}
       {hud.feverActive && (
-        <div className="pointer-events-none fixed inset-0 z-0 animate-pulse border-4 border-amber-400/75 shadow-[inset_0_0_55px_rgba(250,204,21,0.45)]" />
+        <div className="pointer-events-none fixed inset-0 z-0 border-4 border-amber-400/60 shadow-[inset_0_0_38px_rgba(250,204,21,0.28)]" />
       )}
 
       {/* ==================== 上部HUD (画面上端 15% 以内のスリム2段構成) ==================== */}
@@ -82,11 +83,7 @@ export function GameHUD() {
               <CaptainAvatarIcon className="h-7 w-7 sm:h-9 sm:w-9" />
               {hud.captainEvolutionTier > 0 && (
                 <span className="absolute -top-1 -left-1 rounded border border-amber-200/90 bg-gradient-to-r from-red-600 to-amber-500 px-1 text-[7px] font-black leading-tight text-white shadow">
-                  {hud.captainEvolutionTier === 1
-                    ? '大将'
-                    : hud.captainEvolutionTier === 2
-                      ? '鬼将軍'
-                      : '天下人'}
+                  {hud.captainTitle ?? `段${hud.captainEvolutionTier}`}
                 </span>
               )}
               {hud.soldiersCount > 0 && (
@@ -397,6 +394,19 @@ export function GameHUD() {
                 <SengokuWeaponIcon weaponId={w.id} className="h-6 w-6 sm:h-7 sm:w-7" />
                 <span className="absolute right-0.5 bottom-0 rounded bg-slate-950/90 px-0.5 font-mono text-[8px] font-black leading-tight text-amber-300">
                   {w.awakened ? '極' : `Lv.${w.level}`}
+                </span>
+              </div>
+            ))}
+
+            {(hud.equippedRelics ?? []).map((r) => (
+              <div
+                key={r.id}
+                title={`${r.name} Lv.${r.level}`}
+                className="hud-panel relative flex h-9 w-9 shrink-0 items-center justify-center rounded border border-cyan-400/50 bg-slate-950/75 sm:h-10 sm:w-10"
+              >
+                <RelicIcon relicId={r.id} className="h-6 w-6 sm:h-7 sm:w-7" />
+                <span className="absolute right-0.5 bottom-0 rounded bg-slate-950/90 px-0.5 font-mono text-[8px] font-black leading-tight text-cyan-300">
+                  Lv.{r.level}
                 </span>
               </div>
             ))}

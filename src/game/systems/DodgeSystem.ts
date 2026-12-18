@@ -1,4 +1,9 @@
-import type { HazardSnapshotItem, LaneSide } from '../data/types';
+import type {
+  EnemyBulletSnapshot,
+  HazardPoolSnapshot,
+  HazardSnapshotItem,
+  LaneSide,
+} from '../data/types';
 
 export const TACTICAL_LANE_COUNT = 6;
 export const TACTICAL_LANE_WIDTH = 1.55;
@@ -10,7 +15,15 @@ export function getTacticalLaneX(laneIndex: number): number {
 
 export interface ActiveHazard {
   id: number;
-  kind: 'red_rect' | 'red_circle' | 'safe_lane' | 'premonition_line' | 'ultimate';
+  kind:
+    | 'red_rect'
+    | 'red_circle'
+    | 'safe_lane'
+    | 'premonition_line'
+    | 'ultimate'
+    | 'charge_lane'
+    | 'slash_cross'
+    | 'hazard_pool';
   x: number;
   z: number;
   width: number;
@@ -23,6 +36,35 @@ export interface ActiveHazard {
   playerWasInside: boolean;
   justDodgeChecked: boolean;
   side?: LaneSide;
+  angle?: number;
+  spawnPoolOnImpact?: 'fire' | 'poison' | 'ice';
+}
+
+export interface ActiveHazardPool {
+  id: number;
+  x: number;
+  z: number;
+  radius: number;
+  poolKind: 'fire' | 'poison' | 'ice';
+  ttl: number;
+  maxTtl: number;
+  tickTimer: number;
+  damagePerTick: number;
+}
+
+export interface ActiveEnemyBullet {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  radius: number;
+  damage: number;
+  armorPiercing: boolean;
+  kind: 'firearrow' | 'fireball' | 'ice' | 'wind';
+  homing: number;
+  nearMissChecked: boolean;
 }
 
 export interface DodgeUpdateResult {
@@ -33,13 +75,20 @@ export interface DodgeUpdateResult {
   armorBroken: number;
   wasHit: boolean;
   hitByUltimate: boolean;
+  inIceSlow: boolean;
   safeGuideText: string | null;
   impacts: Array<{
     x: number;
     z: number;
     width: number;
     length: number;
-    kind: 'red_rect' | 'red_circle' | 'ultimate';
+    kind:
+      | 'red_rect'
+      | 'red_circle'
+      | 'ultimate'
+      | 'charge_lane'
+      | 'slash_cross'
+      | 'hazard_pool';
     isUltimate: boolean;
   }>;
 }
@@ -49,6 +98,8 @@ export class DodgeSystem {
   readonly baseJustDodgeWindow = 0.48;
 
   hazards: ActiveHazard[] = [];
+  hazardPools: ActiveHazardPool[] = [];
+  enemyBullets: ActiveEnemyBullet[] = [];
   private nextHazardId = 1;
 
   dodgeStreak = 0;
@@ -67,11 +118,15 @@ export class DodgeSystem {
     isUltimate?: boolean;
     side?: LaneSide;
     withSafeLane?: boolean;
+    kind?: 'red_rect' | 'ultimate' | 'charge_lane' | 'slash_cross';
+    angle?: number;
+    spawnPoolOnImpact?: 'fire' | 'poison' | 'ice';
   }): number {
     const id = this.nextHazardId++;
+    const resolvedKind = params.kind ?? (params.isUltimate ? 'ultimate' : 'red_rect');
     this.hazards.push({
       id,
-      kind: params.isUltimate ? 'ultimate' : 'red_rect',
+      kind: resolvedKind,
       x: params.x,
       z: params.z ?? 0,
       width: params.width,
@@ -84,10 +139,16 @@ export class DodgeSystem {
       playerWasInside: false,
       justDodgeChecked: false,
       side: params.side,
+      angle: params.angle,
+      spawnPoolOnImpact: params.spawnPoolOnImpact,
     });
 
     const shouldSpawnSafe =
-      params.withSafeLane ?? (Math.abs(params.x) >= 0.8 && params.width >= 3.0);
+      params.withSafeLane ??
+      (resolvedKind !== 'charge_lane' &&
+        resolvedKind !== 'slash_cross' &&
+        Math.abs(params.x) >= 0.8 &&
+        params.width >= 3.0);
     if (shouldSpawnSafe) {
       const safeX = params.x < 0 ? (params.isUltimate ? 3.2 : 2.4) : params.isUltimate ? -3.2 : -2.4;
       const safeW = params.isUltimate ? 2.6 : 4.2;
@@ -118,6 +179,7 @@ export class DodgeSystem {
     damage: number;
     countdown: number;
     armorPiercing?: boolean;
+    spawnPoolOnImpact?: 'fire' | 'poison' | 'ice';
   }): number {
     const id = this.nextHazardId++;
     this.hazards.push({
@@ -134,8 +196,65 @@ export class DodgeSystem {
       isUltimate: false,
       playerWasInside: false,
       justDodgeChecked: false,
+      spawnPoolOnImpact: params.spawnPoolOnImpact,
     });
     return id;
+  }
+
+  spawnHazardPool(params: {
+    x: number;
+    z?: number;
+    radius?: number;
+    poolKind: 'fire' | 'poison' | 'ice';
+    duration?: number;
+    damagePerTick?: number;
+  }): void {
+    if (this.hazardPools.length >= 10) {
+      this.hazardPools.shift();
+    }
+    const duration = params.duration ?? 3.8;
+    this.hazardPools.push({
+      id: this.nextHazardId++,
+      x: Math.max(-4.3, Math.min(4.3, params.x)),
+      z: params.z ?? 0,
+      radius: params.radius ?? 1.45,
+      poolKind: params.poolKind,
+      ttl: duration,
+      maxTtl: duration,
+      tickTimer: 0.15,
+      damagePerTick: params.damagePerTick ?? 7,
+    });
+  }
+
+  spawnEnemyBullet(params: {
+    x: number;
+    y?: number;
+    z: number;
+    vx: number;
+    vz: number;
+    radius?: number;
+    damage?: number;
+    armorPiercing?: boolean;
+    kind: 'firearrow' | 'fireball' | 'ice' | 'wind';
+    homing?: number;
+  }): void {
+    if (this.enemyBullets.length >= 64) {
+      this.enemyBullets.shift();
+    }
+    this.enemyBullets.push({
+      id: this.nextHazardId++,
+      x: params.x,
+      y: params.y ?? 0.9,
+      z: params.z,
+      vx: params.vx,
+      vz: params.vz,
+      radius: params.radius ?? 0.34,
+      damage: params.damage ?? 12,
+      armorPiercing: Boolean(params.armorPiercing),
+      kind: params.kind,
+      homing: params.homing ?? 0,
+      nearMissChecked: false,
+    });
   }
 
   spawnSafeLane(params: {
@@ -209,12 +328,26 @@ export class DodgeSystem {
   }
 
   isPointInsideHazard(playerX: number, playerZ: number, h: ActiveHazard): boolean {
-    if (h.kind === 'safe_lane' || h.kind === 'premonition_line') return false;
+    if (h.kind === 'safe_lane' || h.kind === 'premonition_line' || h.kind === 'hazard_pool') {
+      return false;
+    }
     if (h.kind === 'red_circle') {
       const r = h.width * 0.5;
       const dx = playerX - h.x;
       const dz = playerZ - h.z;
       return dx * dx + dz * dz <= (r + this.playerHitRadius * 0.25) ** 2;
+    }
+    if (h.kind === 'slash_cross' && h.angle) {
+      const dx = playerX - h.x;
+      const dz = playerZ - h.z;
+      const c = Math.cos(-h.angle);
+      const s = Math.sin(-h.angle);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      return (
+        Math.abs(lx) <= h.width * 0.5 + this.playerHitRadius * 0.2 &&
+        Math.abs(lz) <= h.length * 0.5 + this.playerHitRadius * 0.2
+      );
     }
     const halfW = h.width * 0.5;
     const halfL = h.length * 0.5;
@@ -255,6 +388,7 @@ export class DodgeSystem {
       armorBroken: 0,
       wasHit: false,
       hitByUltimate: false,
+      inIceSlow: false,
       safeGuideText: null,
       impacts: [],
     };
@@ -266,13 +400,27 @@ export class DodgeSystem {
     for (const h of this.hazards) {
       h.countdown -= dt;
 
-      if (h.kind === 'red_rect' || h.kind === 'red_circle' || h.kind === 'ultimate') {
+      const isDangerKind =
+        h.kind === 'red_rect' ||
+        h.kind === 'red_circle' ||
+        h.kind === 'ultimate' ||
+        h.kind === 'charge_lane' ||
+        h.kind === 'slash_cross';
+
+      if (isDangerKind) {
         const inside = this.isPointInsideHazard(playerX, 0, h);
         if (inside) {
           h.playerWasInside = true;
           const dir = this.getEscapeDirection(playerX, h);
           const dirLabel = dir > 0 ? '右へ →' : '← 左へ';
-          result.safeGuideText = `${h.isUltimate ? '必殺予告' : '危険'} ${Math.max(0, h.countdown).toFixed(1)}s ${dirLabel}`;
+          const tag = h.isUltimate
+            ? '必殺予告'
+            : h.kind === 'charge_lane'
+              ? '突進警告'
+              : h.kind === 'slash_cross'
+                ? '斬撃帯'
+                : '危険';
+          result.safeGuideText = `${tag} ${Math.max(0, h.countdown).toFixed(1)}s ${dirLabel}`;
         } else if (
           h.playerWasInside &&
           !h.justDodgeChecked &&
@@ -295,15 +443,25 @@ export class DodgeSystem {
         continue;
       }
 
-      // 着弾判定
-      if (h.kind === 'red_rect' || h.kind === 'red_circle' || h.kind === 'ultimate') {
+      if (isDangerKind) {
         result.impacts.push({
           x: h.x,
           z: h.z,
           width: h.width,
           length: h.length,
-          kind: h.kind,
+          kind: h.kind as DodgeUpdateResult['impacts'][number]['kind'],
           isUltimate: h.isUltimate,
+        });
+      }
+
+      if (h.spawnPoolOnImpact) {
+        this.spawnHazardPool({
+          x: h.x,
+          z: h.z,
+          radius: Math.max(1.2, Math.min(2.2, h.width * 0.45)),
+          poolKind: h.spawnPoolOnImpact,
+          duration: 3.8,
+          damagePerTick: Math.max(5, Math.round(h.damage * 0.35)),
         });
       }
 
@@ -323,16 +481,91 @@ export class DodgeSystem {
         result.damageTaken += hitOutcome.hpDamage;
         result.wasHit = true;
         if (h.isUltimate) result.hitByUltimate = true;
-      } else if (
-        (h.kind === 'red_rect' || h.kind === 'red_circle' || h.kind === 'ultimate') &&
-        h.playerWasInside &&
-        !h.justDodgeChecked
-      ) {
+      } else if (isDangerKind && h.playerWasInside && !h.justDodgeChecked) {
         result.normalDodges += 1;
       }
     }
-
     this.hazards = surviving;
+
+    // 残留業火・毒沼・氷結ゾーン更新
+    const survivingPools: ActiveHazardPool[] = [];
+    for (const p of this.hazardPools) {
+      p.ttl -= dt;
+      if (p.ttl <= 0) continue;
+      survivingPools.push(p);
+
+      const dist = Math.hypot(playerX - p.x, p.z);
+      if (dist <= p.radius + this.playerHitRadius * 0.4) {
+        if (p.poolKind === 'ice') {
+          result.inIceSlow = true;
+        }
+        p.tickTimer -= dt;
+        if (p.tickTimer <= 0) {
+          p.tickTimer = 0.48;
+          const hitOutcome = this.applyIncomingHit({
+            rawDamage: p.damagePerTick,
+            armorPiercing: false,
+            isUltimate: false,
+            armor: remainingArmor,
+            damageReduceRatio: options.damageReduceRatio,
+            isSolo: options.isSolo,
+            maxHp: options.maxHp,
+            tier: options.tier,
+          });
+          remainingArmor = Math.max(0, remainingArmor - hitOutcome.armorConsumed);
+          result.armorBroken += hitOutcome.armorConsumed;
+          result.damageTaken += hitOutcome.hpDamage;
+          result.wasHit = true;
+        }
+      }
+    }
+    this.hazardPools = survivingPools;
+
+    // 見て避ける実体敵弾幕更新
+    const survivingBullets: ActiveEnemyBullet[] = [];
+    for (const eb of this.enemyBullets) {
+      if (eb.homing > 0 && eb.z < -0.5) {
+        const dx = playerX - eb.x;
+        eb.vx += Math.sign(dx) * eb.homing * dt;
+        eb.vx = Math.max(-4.5, Math.min(4.5, eb.vx));
+      }
+      eb.x += eb.vx * dt;
+      eb.z += eb.vz * dt;
+      if (eb.z > 3.5 || eb.z < -70 || Math.abs(eb.x) > 6.5) continue;
+
+      const dist = Math.hypot(eb.x - playerX, eb.z);
+      if (dist <= eb.radius + this.playerHitRadius) {
+        const hitOutcome = this.applyIncomingHit({
+          rawDamage: eb.damage,
+          armorPiercing: eb.armorPiercing,
+          isUltimate: false,
+          armor: remainingArmor,
+          damageReduceRatio: options.damageReduceRatio,
+          isSolo: options.isSolo,
+          maxHp: options.maxHp,
+          tier: options.tier,
+        });
+        remainingArmor = Math.max(0, remainingArmor - hitOutcome.armorConsumed);
+        result.armorBroken += hitOutcome.armorConsumed;
+        result.damageTaken += hitOutcome.hpDamage;
+        result.wasHit = true;
+        continue;
+      }
+
+      if (!eb.nearMissChecked && eb.z >= -0.6 && eb.z <= 0.6 && dist <= eb.radius + this.playerHitRadius + 0.55) {
+        eb.nearMissChecked = true;
+        result.justDodges += 1;
+        this.dodgeStreak += 1;
+        if (this.dodgeStreak >= 3) {
+          this.dodgeStreak = 0;
+          this.overdriveTimer = 6.0 + options.overdriveDurationBonus;
+          result.overdriveTriggered = true;
+        }
+      }
+      survivingBullets.push(eb);
+    }
+    this.enemyBullets = survivingBullets;
+
     return result;
   }
 
@@ -357,24 +590,20 @@ export class DodgeSystem {
     this.recentHitTimer = 3.5;
 
     if (params.isUltimate) {
-      // 第15段以降の必殺技：装甲・軽減・独行上限いずれも無効化の即死級攻撃
       return { hpDamage: Math.max(params.rawDamage, params.maxHp * 2), armorConsumed: 0 };
     }
 
     if (!params.armorPiercing && params.armor > 0) {
-      // 通常攻撃は装甲1層消費で無効化
       return { hpDamage: 0, armorConsumed: 1 };
     }
 
     let dmg = params.rawDamage * penaltyMul * Math.max(0.25, 1 - params.damageReduceRatio);
     if (params.armorPiercing && params.armor > 0) {
-      // 破甲重撃は装甲消費で軽減のみ（完全無効化不可）
       dmg *= 0.62;
     }
 
     let hpDamage = Math.max(1, Math.round(dmg));
     if (params.isSolo) {
-      // 独行救済：必殺技以外の単発被ダメ上限は最大HPの80%（切り上げ）
       const cap = Math.ceil(params.maxHp * 0.8);
       hpDamage = Math.min(hpDamage, cap);
     }
@@ -397,6 +626,29 @@ export class DodgeSystem {
       maxCountdown: h.maxCountdown,
       armorPiercing: h.armorPiercing,
       side: h.side,
+      angle: h.angle,
+    }));
+  }
+
+  getHazardPoolSnapshots(): HazardPoolSnapshot[] {
+    return this.hazardPools.map((p) => ({
+      x: p.x,
+      z: p.z,
+      radius: p.radius,
+      poolKind: p.poolKind,
+      ratio: Math.max(0, Math.min(1, p.ttl / p.maxTtl)),
+    }));
+  }
+
+  getEnemyBulletSnapshots(): EnemyBulletSnapshot[] {
+    return this.enemyBullets.map((b) => ({
+      x: b.x,
+      y: b.y,
+      z: b.z,
+      vx: b.vx,
+      vz: b.vz,
+      radius: b.radius,
+      kind: b.kind,
     }));
   }
 }

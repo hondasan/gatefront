@@ -5,8 +5,9 @@ import { getBossForEncounter } from '../data/bosses';
 import { getCardRerollCost } from '../data/cards';
 import { EQUIPMENT_MAP } from '../data/equipment';
 import { MUTATOR_MAP, pickRandomMutator } from '../data/mutators';
+import { MAX_EQUIPPED_RELICS, MAX_RELIC_LEVEL, RELICS, RELIC_MAP } from '../data/relics';
 import { ROGUE_SKILL_LIST, ROGUE_SKILL_MAP } from '../data/rogueSkills';
-import { SENGOKU_WEAPON_MAP } from '../data/sengokuWeapons';
+import { SENGOKU_WEAPONS, SENGOKU_WEAPON_MAP } from '../data/sengokuWeapons';
 import { getStageForDistance, STAGE_ROTATION_STEP } from '../data/stages';
 import type {
   ActiveRunSnapshot,
@@ -19,10 +20,12 @@ import type {
   ImpactPillarEvent,
   LightningArcEvent,
   ParticleBurstEvent,
+  RelicId,
   RogueSkillId,
   RouletteRewardItem,
   RouletteSession,
   RouletteTier,
+  SengokuWeaponId,
   ShockwaveEvent,
   StageMutatorDef,
   UpgradeCardDef,
@@ -134,7 +137,7 @@ export class GameEngine {
   private chestChoices: UpgradeCardDef[] = [];
   private chestRerollsUsed = 0;
   private runSummary: HudState['runSummary'] = null;
-  private lastCaptainEvoTier: 0 | 1 | 2 | 3 = 0;
+  private lastCaptainEvoTier = 0;
 
   private alertTimer = 0;
   private alertPriority = 0;
@@ -154,6 +157,11 @@ export class GameEngine {
   private pendingLightningArcs: LightningArcEvent[] = [];
   private cameraShake = 0;
   private screenFlash: { tone: 'damage' | 'cyan' | 'gold'; ttl: number; maxTtl: number } | null = null;
+  private screenFlashCooldown = 0;
+  private chestDropCooldown = 0;
+  private hitStopCooldown = 0;
+  private iceSlowTimer = 0;
+  private forcedQaRouletteTier: RouletteTier | null = null;
   private gateStepCombo = 0;
   private feverGauge = 0;
   private feverTimer = 0;
@@ -316,7 +324,7 @@ export class GameEngine {
 
     this.gateSystem.reset(0);
     const startWeapon = save.selectedStartWeapon ?? 'weapon_katana_soyo';
-    this.combatSystem.reset(startSoldiers, startWeapon);
+    this.combatSystem.reset(startSoldiers, startWeapon, save.unlockedWeapons);
     this.defenseSystem = new DefenseLaneSystem(0, 0);
     this.dodgeSystem = new DodgeSystem();
     this.encounterSystem.reset(0, 30, this.rng);
@@ -327,6 +335,11 @@ export class GameEngine {
     this.pendingLightningArcs = [];
     this.cameraShake = 0;
     this.screenFlash = null;
+    this.screenFlashCooldown = 0;
+    this.chestDropCooldown = 14;
+    this.hitStopCooldown = 0;
+    this.iceSlowTimer = 0;
+    this.forcedQaRouletteTier = null;
     this.shootRecoilTimer = 0;
     this.alertPriority = 0;
     this.gateStepCombo = 0;
@@ -405,14 +418,23 @@ export class GameEngine {
       typeof window !== 'undefined'
     ) {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('qaBoss') === '1') {
-        this.distance = 746;
+      const qaBossRaw = params.get('qaBoss');
+      if (qaBossRaw) {
+        const bossIdx = Math.max(1, Number(qaBossRaw) || 1) - 1;
+        this.bossKills = bossIdx;
+        this.distance = bossIdx * 750 + 746;
+        this.nextBossDistance = (bossIdx + 1) * 750;
+        this.tier = 1 + Math.floor(this.distance / 250);
         this.combatSystem.addSoldiers(12);
-        this.bonusDamagePct += 180;
+        this.bonusDamagePct += 180 + bossIdx * 60;
         this.supportCharge = 100;
       }
-      if (params.get('qaRoulette') === '1') {
+      const qaRouletteRaw = params.get('qaRoulette');
+      if (qaRouletteRaw) {
         this.pendingRouletteAfterTransition = true;
+        if (qaRouletteRaw === '3') this.forcedQaRouletteTier = 3;
+        else if (qaRouletteRaw === '5') this.forcedQaRouletteTier = 5;
+        else this.forcedQaRouletteTier = 1;
       }
       if (params.get('qaShowcase') === '1') {
         const evoParam = Number(params.get('qaEvo') ?? '3');
@@ -752,20 +774,62 @@ export class GameEngine {
     this.emitHud();
   }
 
-  private getCaptainEvolutionTier(): 0 | 1 | 2 | 3 {
+  private static readonly CAPTAIN_TITLES = [
+    '若武者',
+    '陣笠組頭',
+    '番頭',
+    '侍大将',
+    '槍大将',
+    '鬼武者',
+    '豪傑大名',
+    '剣聖',
+    '鬼将軍',
+    '雷神化身',
+    '天下人',
+    '蒼天武神',
+  ] as const;
+
+  private static readonly EVOLUTION_THRESHOLDS = [
+    0, 4, 8, 12, 17, 22, 28, 35, 44, 54, 65, 76,
+  ] as const;
+
+  private getCaptainEvolutionInfo(): { tier: number; title: string; progress: number } {
     const equipLv = Object.values(this.upgradeSystem.state.equipmentLevels).reduce(
       (sum, lv) => sum + lv,
       0
     );
     const weaponsLv = this.combatSystem.equippedWeapons.reduce((sum, w) => sum + w.level, 0);
-    const totalLv = Math.max(equipLv, weaponsLv) + this.upgradeSystem.getTotalRogueSkillLevels();
-    const gp = this.upgradeSystem.state.totalGrowthPoints;
-    const wCount = this.combatSystem.equippedWeapons.length;
+    const relicsLv = this.combatSystem.equippedRelics.reduce((sum, r) => sum + r.level, 0);
+    const awakenedCount = this.combatSystem.equippedWeapons.filter((w) => w.awakened).length;
+    const totalScore =
+      this.distance / 120 +
+      Math.max(equipLv, weaponsLv) +
+      relicsLv +
+      this.upgradeSystem.getTotalRogueSkillLevels() +
+      this.upgradeSystem.state.totalGrowthPoints +
+      awakenedCount * 4 +
+      this.bossKills * 3;
 
-    if (totalLv >= 10 || gp >= 9 || wCount >= 5) return 3;
-    if (totalLv >= 6 || gp >= 5 || wCount >= 3) return 2;
-    if (totalLv >= 3 || gp >= 2 || wCount >= 2) return 1;
-    return 0;
+    let tier = 0;
+    const th = GameEngine.EVOLUTION_THRESHOLDS;
+    for (let i = th.length - 1; i >= 0; i--) {
+      if (totalScore >= th[i]) {
+        tier = i;
+        break;
+      }
+    }
+    const title = GameEngine.CAPTAIN_TITLES[tier] ?? '若武者';
+    if (tier >= th.length - 1) {
+      return { tier, title, progress: 1 };
+    }
+    const curMin = th[tier];
+    const nextMin = th[tier + 1];
+    const progress = Math.max(0, Math.min(1, (totalScore - curMin) / Math.max(1, nextMin - curMin)));
+    return { tier, title, progress };
+  }
+
+  private getCaptainEvolutionTier(): number {
+    return this.getCaptainEvolutionInfo().tier;
   }
 
   private getCurrentStats() {
@@ -857,7 +921,9 @@ export class GameEngine {
         this.screenMode = 'playing';
         if (this.pendingRouletteAfterTransition) {
           this.pendingRouletteAfterTransition = false;
-          this.openSenryobakoRoulette();
+          const forced = this.forcedQaRouletteTier ?? undefined;
+          this.forcedQaRouletteTier = null;
+          this.openSenryobakoRoulette(forced);
         }
       }
       return;
@@ -868,6 +934,10 @@ export class GameEngine {
     }
 
     this.elapsedSec += dt;
+    if (this.chestDropCooldown > 0) this.chestDropCooldown = Math.max(0, this.chestDropCooldown - dt);
+    if (this.hitStopCooldown > 0) this.hitStopCooldown = Math.max(0, this.hitStopCooldown - dt);
+    if (this.screenFlashCooldown > 0) this.screenFlashCooldown = Math.max(0, this.screenFlashCooldown - dt);
+    if (this.iceSlowTimer > 0) this.iceSlowTimer = Math.max(0, this.iceSlowTimer - dt);
     if (this.bloodFestivalTimer > 0) {
       this.bloodFestivalTimer = Math.max(0, this.bloodFestivalTimer - dt);
     }
@@ -887,7 +957,8 @@ export class GameEngine {
     const mutScoreMul = this.activeMutator?.scoreMul ?? 1.0;
     const mutSupportMul = (this.activeMutator?.supportChargeMul ?? 1.0) * this.baseSupportChargeMul;
     const stats = this.getCurrentStats();
-    const moveSpeed = 13.2 * stats.moveSpeedMul * this.baseMoveSpeedMul;
+    const iceMul = this.iceSlowTimer > 0 ? 0.62 : 1.0;
+    const moveSpeed = 13.2 * stats.moveSpeedMul * this.baseMoveSpeedMul * iceMul;
 
     this.prevPlayerX = this.playerX;
     this.playerX = this.input.computeNextX(this.playerX, dt, moveSpeed);
@@ -1029,23 +1100,89 @@ export class GameEngine {
     }
 
     for (const atk of encOutcome.enemyAttacks) {
-      this.dodgeSystem.spawnCircleHazard({
-        x: atk.targetX,
-        z: atk.targetZ,
-        radius: atk.radius,
-        damage: atk.damage,
-        countdown: atk.countdown,
-        armorPiercing: atk.armorPiercing,
-      });
-      this.enemyProjectiles.push({
-        fromX: atk.fromX,
-        fromY: atk.fromY,
-        fromZ: atk.fromZ,
-        targetX: atk.targetX,
-        targetZ: atk.targetZ,
-        elapsed: 0,
-        duration: atk.countdown,
-      });
+      const kind = atk.attackKind ?? 'circle';
+      if (kind === 'bullet_fan') {
+        const bKind = atk.bulletKind ?? 'firearrow';
+        const dx = atk.targetX - atk.fromX;
+        const dz = Math.max(4, -atk.fromZ);
+        const speedZ = bKind === 'wind' ? 16.5 : bKind === 'ice' ? 14.5 : 13.5;
+        const baseVx = (dx / dz) * speedZ;
+        for (const spreadVx of [-2.4, 0, 2.4]) {
+          this.dodgeSystem.spawnEnemyBullet({
+            x: atk.fromX,
+            y: atk.fromY,
+            z: atk.fromZ,
+            vx: baseVx + spreadVx,
+            vz: speedZ,
+            damage: Math.max(8, Math.round(atk.damage * 0.68)),
+            armorPiercing: atk.armorPiercing,
+            kind: bKind,
+            homing: bKind === 'fireball' ? 1.4 : 0,
+          });
+        }
+      } else if (kind === 'charge_lane') {
+        this.dodgeSystem.spawnRectHazard({
+          x: atk.fromX,
+          z: 0,
+          width: 1.5,
+          length: 14,
+          damage: atk.damage,
+          countdown: atk.countdown,
+          armorPiercing: atk.armorPiercing,
+          withSafeLane: false,
+          kind: 'charge_lane',
+        });
+      } else if (kind === 'slash_cross') {
+        this.dodgeSystem.spawnRectHazard({
+          x: atk.targetX,
+          z: 0,
+          width: 1.45,
+          length: 14,
+          damage: atk.damage,
+          countdown: atk.countdown,
+          armorPiercing: atk.armorPiercing,
+          withSafeLane: false,
+          kind: 'slash_cross',
+          angle: atk.angle ?? 0.45,
+        });
+      } else if (kind === 'pool_zone') {
+        this.dodgeSystem.spawnCircleHazard({
+          x: atk.targetX,
+          z: atk.targetZ,
+          radius: atk.radius,
+          damage: atk.damage,
+          countdown: atk.countdown,
+          armorPiercing: atk.armorPiercing,
+          spawnPoolOnImpact: atk.poolKind ?? 'poison',
+        });
+        this.enemyProjectiles.push({
+          fromX: atk.fromX,
+          fromY: atk.fromY,
+          fromZ: atk.fromZ,
+          targetX: atk.targetX,
+          targetZ: atk.targetZ,
+          elapsed: 0,
+          duration: atk.countdown,
+        });
+      } else {
+        this.dodgeSystem.spawnCircleHazard({
+          x: atk.targetX,
+          z: atk.targetZ,
+          radius: atk.radius,
+          damage: atk.damage,
+          countdown: atk.countdown,
+          armorPiercing: atk.armorPiercing,
+        });
+        this.enemyProjectiles.push({
+          fromX: atk.fromX,
+          fromY: atk.fromY,
+          fromZ: atk.fromZ,
+          targetX: atk.targetX,
+          targetZ: atk.targetZ,
+          elapsed: 0,
+          duration: atk.countdown,
+        });
+      }
     }
 
     if (this.enemyProjectiles.length > 0) {
@@ -1140,12 +1277,12 @@ export class GameEngine {
       }
     );
     if (combatOutcome.mainWeaponFired) {
-      const muzzleMult = [1.0, 1.22, 1.45, 1.7][curEvoTier] ?? 1.0;
+      const evoScale = 1 + Math.min(11, curEvoTier) * 0.077;
       this.shootRecoilTimer = 1.0;
       this.pendingBursts.push({
-        x: this.playerX + 0.36 * muzzleMult,
-        y: 0.88 * (0.72 + 0.28 * muzzleMult),
-        z: -1.05 * muzzleMult,
+        x: this.playerX + 0.36 * evoScale,
+        y: 0.88 * (0.72 + 0.28 * evoScale),
+        z: -1.05 * evoScale,
         color: '#fef08a',
         count: 2,
         speed: 5.5,
@@ -1175,7 +1312,24 @@ export class GameEngine {
       );
     }
     if (combatOutcome.hits > 0) {
-      this.audio.playHit();
+      const hs = combatOutcome.hitSounds[combatOutcome.hitSounds.length - 1] ?? 'impact';
+      this.audio.playHit(hs);
+    }
+    if (combatOutcome.heavyHitTriggered && this.hitStopCooldown <= 0) {
+      this.loop.triggerHitStop(0.036, 0.14);
+      this.hitStopCooldown = 0.28;
+    }
+    if (combatOutcome.icePoolSpawns.length > 0) {
+      for (const ip of combatOutcome.icePoolSpawns) {
+        this.dodgeSystem.spawnHazardPool({
+          x: ip.x,
+          z: Math.min(0, Math.max(-18, ip.z)),
+          radius: 1.55,
+          poolKind: 'ice',
+          duration: 4.0,
+          damagePerTick: 6,
+        });
+      }
     }
     if (combatOutcome.gateStepUps > 0) {
       this.gateStepCombo += 1;
@@ -1218,6 +1372,9 @@ export class GameEngine {
     if (combatOutcome.healFromMedic > 0) {
       this.hp = Math.min(this.maxHp, this.hp + combatOutcome.healFromMedic);
     }
+    if (combatOutcome.healFromKagura > 0) {
+      this.hp = Math.min(this.maxHp, this.hp + combatOutcome.healFromKagura);
+    }
     if (combatOutcome.armorFromRegen > 0) {
       this.armor = Math.min(this.maxArmor, this.armor + combatOutcome.armorFromRegen);
     }
@@ -1241,15 +1398,17 @@ export class GameEngine {
         kobanPerOrb
       );
 
-      // 千両箱ドロップ判定（確定敵 or エリート45% or 雑魚2.8% × 補正）
+      // 千両箱ドロップ判定（45〜60秒に1回目安の希少イベント：確定敵以外は最小CD 42秒・エリート12%・雑魚0%）
       if (!kp.isBarrel) {
-        const dropChance = kp.guaranteeChest
-          ? 1.0
-          : kp.isElite
-            ? Math.min(0.9, 0.45 * chestDropMul)
-            : Math.min(0.18, 0.028 * chestDropMul);
-        if (this.rng.next() < dropChance) {
+        if (kp.guaranteeChest) {
           this.encounterSystem.spawnChest(kp.x, kp.z);
+          this.chestDropCooldown = 42;
+        } else if (kp.isElite && this.chestDropCooldown <= 0) {
+          const eliteChance = Math.min(0.28, 0.12 * chestDropMul);
+          if (this.rng.next() < eliteChance) {
+            this.encounterSystem.spawnChest(kp.x, kp.z);
+            this.chestDropCooldown = 42;
+          }
         }
       }
     }
@@ -1474,6 +1633,9 @@ export class GameEngine {
       this.triggerScreenFlash('cyan', 0.3);
       this.showAlert('無双発動!!', 'overdrive', undefined, 2);
     }
+    if (dodgeOutcome.inIceSlow) {
+      this.iceSlowTimer = Math.max(this.iceSlowTimer, 0.45);
+    }
     if (dodgeOutcome.wasHit && this.phoenixInvulnTimer <= 0) {
       this.armor = Math.max(0, this.armor - dodgeOutcome.armorBroken);
       this.hp = Math.max(0, this.hp - dodgeOutcome.damageTaken);
@@ -1491,22 +1653,18 @@ export class GameEngine {
       return;
     }
 
-    // 自キャラ段階進化判定（Mk-II / Mk-III / Mk-IV）
-    const evoTier = this.getCaptainEvolutionTier();
+    // 自キャラ段階進化判定（全12段階：Tier 0〜11）
+    const evoInfo = this.getCaptainEvolutionInfo();
+    const evoTier = evoInfo.tier;
     if (evoTier > this.lastCaptainEvoTier) {
       this.lastCaptainEvoTier = evoTier;
-      this.audio.playEvolution(evoTier);
-      this.loop.triggerSlowMotion(0.28, 0.22);
-      this.addCameraShake(0.55);
-      this.triggerScreenFlash(evoTier === 3 ? 'gold' : 'cyan', 0.36);
-      const evoColor = evoTier === 3 ? '#facc15' : '#38bdf8';
-      const evoLabel =
-        evoTier === 1
-          ? '大将 (MK-II)'
-          : evoTier === 2
-            ? '鬼将軍 (MK-III)'
-            : '天下人 (MK-IV)';
-      // 天から降り注ぐ変身光の柱＋2重衝撃波
+      this.audio.playEvolution(Math.min(3, Math.ceil(evoTier / 3)));
+      this.loop.triggerSlowMotion(0.32, 0.18);
+      this.addCameraShake(0.45);
+      this.triggerScreenFlash(evoTier >= 8 ? 'gold' : 'cyan', 0.28);
+      const evoColor = evoTier >= 8 ? '#facc15' : '#38bdf8';
+      const evoLabel = `${evoInfo.title} (段${evoTier})`;
+      // 天から降り注ぐ変身光の柱＋衝撃波
       this.pendingImpactPillars.push({
         x: this.playerX,
         z: 0,
@@ -1518,23 +1676,23 @@ export class GameEngine {
         x: this.playerX,
         y: 2.9,
         z: 0,
-        text: `覚醒 >> ${evoLabel}`,
+        text: `昇格 >> ${evoLabel}`,
         color: '#facc15',
-        scale: 1.5,
+        scale: 1.45,
       });
       this.pendingShockwaves.push(
         { x: this.playerX, z: 0, color: evoColor, maxRadius: 4.2 },
-        { x: this.playerX, z: 0, color: '#ffffff', maxRadius: 6.2 }
+        { x: this.playerX, z: 0, color: '#ffffff', maxRadius: 6.0 }
       );
       this.pendingBursts.push({
         x: this.playerX,
         y: 1.2,
         z: 0,
         color: evoColor,
-        count: 28,
-        speed: 10.5,
+        count: 24,
+        speed: 9.5,
       });
-      this.showAlert(`覚醒 >> ${evoLabel}`, 'gold', undefined, 3);
+      this.showAlert(`昇格 >> ${evoLabel}`, 'gold', undefined, 3);
     }
 
     // HUD を約20Hzで同期
@@ -1754,26 +1912,60 @@ export class GameEngine {
     }
   }
 
-  openSenryobakoRoulette(): void {
+  openSenryobakoRoulette(forcedTier?: RouletteTier): void {
     const save = gameStore.getSnapshot().save;
     const luckLv = save.baseUpgrades.chestLuck ?? 0;
-    const fiveRate = 0.05 + luckLv * 0.025;
-    const threeRate = 0.20 + luckLv * 0.05;
+    const fiveRate = 0.07 + luckLv * 0.025;
+    const threeRate = 0.23 + luckLv * 0.05;
     const roll = this.rng.next();
-    const tier: RouletteTier = roll < fiveRate ? 5 : roll < fiveRate + threeRate ? 3 : 1;
+    const tier: RouletteTier =
+      forcedTier ?? (roll < fiveRate ? 5 : roll < fiveRate + threeRate ? 3 : 1);
     const fullHeal = tier === 5;
 
     const rewards: RouletteRewardItem[] = [];
-    const unlocked = save.unlockedWeapons ?? ['weapon_katana_soyo'];
+    // 未開放含む全16武器＋全8秘宝が最初から抽選対象になる
+    const allWeaponIds: SengokuWeaponId[] = SENGOKU_WEAPONS.map((w) => w.id);
+    const allRelicIds: RelicId[] = RELICS.map((r) => r.id);
     const simWeapons = this.combatSystem.equippedWeapons.map((w) => ({ ...w }));
+    const simRelics = this.combatSystem.equippedRelics.map((r) => ({ ...r }));
 
     for (let i = 0; i < tier; i++) {
-      const ownedIds = simWeapons.map((w) => w.id);
-      const canAddNew = simWeapons.length < 6;
-      const unequippedUnlocked = unlocked.filter((id) => !ownedIds.includes(id));
+      // 最優先：Lv5武器 × 対応秘宝所持 → ヴァンサバ式「超奥義・合体進化!!」
+      const awakenableSynergy = simWeapons.filter((w) => {
+        if (w.level < 5 || w.awakened) return false;
+        const reqRelic = SENGOKU_WEAPON_MAP[w.id]?.evolutionRelicId;
+        return reqRelic ? simRelics.some((r) => r.id === reqRelic) : true;
+      });
+      if (awakenableSynergy.length > 0) {
+        const target = this.rng.pick(awakenableSynergy);
+        const def = SENGOKU_WEAPON_MAP[target.id];
+        target.awakened = true;
+        rewards.push({
+          id: `rw_${i}_aw_${target.id}`,
+          kind: 'weapon_awaken',
+          weaponId: target.id,
+          title: `超奥義開眼!! ${def.awakeningName}`,
+          subtitle: `${def.name} × ${RELIC_MAP[def.evolutionRelicId]?.name ?? ''} 合体進化`,
+          description: def.awakeningDesc,
+          accentColor: '#fde047',
+          levelAfter: 5,
+          iconKey: target.id,
+        });
+        continue;
+      }
 
-      if (canAddNew && unequippedUnlocked.length > 0 && (i === 0 || this.rng.next() < 0.52)) {
-        const wid = this.rng.pick(unequippedUnlocked);
+      const ownedWeaponIds = simWeapons.map((w) => w.id);
+      const canAddNewWeapon = simWeapons.length < 6;
+      const unequippedWeapons = allWeaponIds.filter((id) => !ownedWeaponIds.includes(id));
+
+      const ownedRelicIds = simRelics.map((r) => r.id);
+      const canAddNewRelic = simRelics.length < MAX_EQUIPPED_RELICS;
+      const unequippedRelics = allRelicIds.filter((id) => !ownedRelicIds.includes(id));
+
+      // 新武器／新秘宝のバランス抽選
+      const pickPool = this.rng.next();
+      if (canAddNewWeapon && unequippedWeapons.length > 0 && pickPool < 0.36) {
+        const wid = this.rng.pick(unequippedWeapons);
         const def = SENGOKU_WEAPON_MAP[wid];
         simWeapons.push({ id: wid, level: 1, awakened: false });
         rewards.push({
@@ -1790,9 +1982,32 @@ export class GameEngine {
         continue;
       }
 
-      const upgradable = simWeapons.filter((w) => w.level < 5);
-      if (upgradable.length > 0) {
-        const target = this.rng.pick(upgradable);
+      if (canAddNewRelic && unequippedRelics.length > 0 && pickPool < 0.62) {
+        const rid = this.rng.pick(unequippedRelics);
+        const rdef = RELIC_MAP[rid];
+        simRelics.push({ id: rid, level: 1 });
+        rewards.push({
+          id: `rw_${i}_rel_${rid}`,
+          kind: 'relic_new',
+          relicId: rid,
+          title: `${rdef.name} 獲得!`,
+          subtitle: '秘宝授与',
+          description: `${rdef.shortEffect} ／ ${rdef.description}`,
+          accentColor: rdef.accentColor,
+          levelAfter: 1,
+          iconKey: rid,
+        });
+        continue;
+      }
+
+      const upgradableWeapons = simWeapons.filter((w) => w.level < 5);
+      const upgradableRelics = simRelics.filter((r) => r.level < MAX_RELIC_LEVEL);
+
+      if (
+        upgradableWeapons.length > 0 &&
+        (upgradableRelics.length === 0 || this.rng.next() < 0.62)
+      ) {
+        const target = this.rng.pick(upgradableWeapons);
         const def = SENGOKU_WEAPON_MAP[target.id];
         target.level += 1;
         rewards.push({
@@ -1801,7 +2016,7 @@ export class GameEngine {
           weaponId: target.id,
           title: `${def.name} Lv.${target.level}`,
           subtitle: '武器鍛錬昇格',
-          description: def.shortTag + 'の威力と手数が上昇！',
+          description: `${def.shortTag}の威力・手数UP！`,
           accentColor: def.accentColor,
           levelAfter: target.level,
           iconKey: target.id,
@@ -1809,33 +2024,32 @@ export class GameEngine {
         continue;
       }
 
-      const awakenable = simWeapons.filter((w) => w.level >= 5 && !w.awakened);
-      if (awakenable.length > 0) {
-        const target = this.rng.pick(awakenable);
-        const def = SENGOKU_WEAPON_MAP[target.id];
-        target.awakened = true;
+      if (upgradableRelics.length > 0) {
+        const target = this.rng.pick(upgradableRelics);
+        const rdef = RELIC_MAP[target.id];
+        target.level += 1;
         rewards.push({
-          id: `rw_${i}_aw_${target.id}`,
-          kind: 'weapon_awaken',
-          weaponId: target.id,
-          title: `奥義開眼!! ${def.awakeningName}`,
-          subtitle: `${def.name} 最終覚醒`,
-          description: def.awakeningDesc,
-          accentColor: '#fde047',
-          levelAfter: 5,
+          id: `rw_${i}_${target.id}_${target.level}`,
+          kind: 'relic_level',
+          relicId: target.id,
+          title: `${rdef.name} Lv.${target.level}`,
+          subtitle: '秘宝昇格',
+          description: `${rdef.shortEffect}がさらに強化！`,
+          accentColor: rdef.accentColor,
+          levelAfter: target.level,
           iconKey: target.id,
         });
         continue;
       }
 
-      // 全装備極み時は小判大量褒美
-      const kobanBonus = 35 + this.tier * 10;
+      // 全6武器＆全6秘宝が極みに達した時のみ小判大量褒美
+      const kobanBonus = 45 + this.tier * 12;
       rewards.push({
         id: `rw_${i}_koban`,
         kind: 'koban_bonus',
         title: `千両小判 +${kobanBonus}枚`,
-        subtitle: '軍資金褒美',
-        description: '本陣強化に使える黄金小判を獲得！',
+        subtitle: '天下褒美',
+        description: 'すべての武具・秘宝を極めた将軍への黄金褒美！',
         accentColor: '#facc15',
         kobanAmount: kobanBonus,
         iconKey: 'koban',
@@ -1860,6 +2074,8 @@ export class GameEngine {
         if (res.kind === 'weapon_awaken') {
           awakenedAny = true;
         }
+      } else if (item.relicId) {
+        this.combatSystem.equipOrUpgradeRelic(item.relicId);
       } else if (item.kind === 'koban_bonus' && item.kobanAmount) {
         this.kobanRun += item.kobanAmount;
       }
@@ -2138,10 +2354,14 @@ export class GameEngine {
   }
 
   private triggerScreenFlash(tone: 'damage' | 'cyan' | 'gold', durationSec: number): void {
+    if (tone !== 'damage' && this.screenFlashCooldown > 0) return;
+    const reduced = gameStore.getSnapshot().save.profile.settings.reducedFlash ?? true;
+    const effDur = reduced ? Math.min(0.18, durationSec * 0.65) : Math.min(0.28, durationSec);
+    this.screenFlashCooldown = 0.35;
     this.screenFlash = {
       tone,
-      ttl: durationSec,
-      maxTtl: durationSec,
+      ttl: effDur,
+      maxTtl: effDur,
     };
   }
 
@@ -2166,7 +2386,8 @@ export class GameEngine {
     runSummary: HudState['runSummary'] = this.runSummary
   ): void {
     const stats = this.getCurrentStats();
-    const { stage } = getStageForDistance(this.distance);
+    const stageEvalDist = this.bossSystem.activeBoss ? Math.max(0, this.distance - 2) : this.distance;
+    const { stage } = getStageForDistance(stageEvalDist);
     const rank = this.combatSystem.getSoldierRank();
     const firstSlot = this.combatSystem.equippedWeapons[0];
     const primaryWeaponName = firstSlot
@@ -2305,7 +2526,9 @@ export class GameEngine {
       })),
       aceChips: [...this.upgradeSystem.state.aceChips],
       growthPoints: this.upgradeSystem.state.growthPoints,
-      captainEvolutionTier: this.getCaptainEvolutionTier(),
+      captainEvolutionTier: this.getCaptainEvolutionInfo().tier,
+      captainTitle: this.getCaptainEvolutionInfo().title,
+      nextEvolutionProgress: this.getCaptainEvolutionInfo().progress,
       rogueSkills: ROGUE_SKILL_LIST.filter(
         (s) => (this.upgradeSystem.state.rogueSkills[s.id] ?? 0) > 0
       ).map((s) => ({
@@ -2361,6 +2584,12 @@ export class GameEngine {
         awakened: w.awakened,
         accentColor: SENGOKU_WEAPON_MAP[w.id]?.accentColor ?? '#facc15',
       })),
+      equippedRelics: this.combatSystem.equippedRelics.map((r) => ({
+        id: r.id,
+        name: RELIC_MAP[r.id]?.name ?? r.id,
+        level: r.level,
+        accentColor: RELIC_MAP[r.id]?.accentColor ?? '#38bdf8',
+      })),
       activeContracts,
       factionBannerToast: this.factionBannerToast
         ? {
@@ -2385,7 +2614,8 @@ export class GameEngine {
   private render(): void {
     if (!this.renderer) return;
 
-    const { stage, nextStage, blend: stageBlend } = getStageForDistance(this.distance);
+    const stageEvalDist = this.bossSystem.activeBoss ? Math.max(0, this.distance - 2) : this.distance;
+    const { stage, nextStage, blend: stageBlend } = getStageForDistance(stageEvalDist);
 
     // 随伴兵士のビジュアル部隊算出（進化Tierごとのクリアランス＋最大32体圧縮）
     const evoTier = this.getCaptainEvolutionTier();
@@ -2489,8 +2719,14 @@ export class GameEngine {
       orbitBlades: this.combatSystem.getOrbitBladeSnapshots(),
       firePools: this.combatSystem.getFirePoolSnapshots(),
       lightningStrikes: this.combatSystem.getLightningStrikeSnapshots(),
-      sakuraActive: stage.index === 2 || stage.index === 3,
-      emberActive: stage.index === 1,
+      sakuraActive: stage.particleTheme === 'sakura',
+      emberActive: stage.particleTheme === 'ember',
+      snowActive: stage.particleTheme === 'snow',
+      miasmaActive: stage.particleTheme === 'miasma',
+      lightningStormActive: stage.particleTheme === 'lightning',
+      reducedFlash: gameStore.getSnapshot().save.profile.settings.reducedFlash ?? true,
+      enemyBullets: this.dodgeSystem.getEnemyBulletSnapshots(),
+      hazardPools: this.dodgeSystem.getHazardPoolSnapshots(),
       enemyProjectiles: this.enemyProjectiles.map((p) => {
         const progress = Math.min(1, p.elapsed / Math.max(0.05, p.duration));
         const arcY = Math.sin(progress * Math.PI) * 2.1;

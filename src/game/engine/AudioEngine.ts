@@ -14,6 +14,9 @@ export class AudioEngine {
   private currentBgmScene: BgmScene = 'none';
   private bgmTimer: number | null = null;
   private bgmStep = 0;
+  private chestFanfareTimer: number | null = null;
+  private chestFanfareStep = 0;
+  private bgmDucking = false;
 
   private lastShotSoundAt = 0;
   private lastHitSoundAt = 0;
@@ -106,6 +109,7 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.stopChestFanfare();
     if (this.bgmTimer !== null && typeof window !== 'undefined') {
       window.clearInterval(this.bgmTimer);
       this.bgmTimer = null;
@@ -120,7 +124,14 @@ export class AudioEngine {
     if (!this.ctx || !this.masterGain || !this.bgmGain) return;
     const now = this.ctx.currentTime;
     this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 1, now, 0.03);
-    const bgmTarget = this.bgmEnabled && !this.muted ? (this.paused ? 0.04 : 0.14) : 0;
+    const bgmTarget =
+      this.bgmEnabled && !this.muted
+        ? this.chestFanfareTimer !== null || this.bgmDucking
+          ? 0.02
+          : this.paused
+            ? 0.04
+            : 0.14
+        : 0;
     this.bgmGain.gain.setTargetAtTime(bgmTarget, now, 0.05);
   }
 
@@ -281,14 +292,6 @@ export class AudioEngine {
       punchOsc.start(now);
       punchOsc.stop(now + 0.065);
     }
-  }
-
-  playHit(): void {
-    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
-    const nowMs = performance.now();
-    if (nowMs - this.lastHitSoundAt < 45) return;
-    this.lastHitSoundAt = nowMs;
-    this.playNote(this.seGain, 190, 'triangle', 0.04, 0.08, this.ctx.currentTime);
   }
 
   playKill(combo: number = 1): void {
@@ -541,6 +544,103 @@ export class AudioEngine {
     notes.forEach((f, idx) => {
       this.playNote(this.seGain!, f, 'triangle', 0.22, 0.24, now + 0.03 + idx * 0.055);
     });
+  }
+
+  playHit(kind: 'slash' | 'impact' | 'explode' | 'crit'): void {
+    if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastHitSoundAt < 42) return;
+    this.lastHitSoundAt = nowMs;
+
+    const now = this.ctx.currentTime;
+    if (kind === 'slash') {
+      this.playNote(this.seGain, 660, 'sawtooth', 0.045, 0.11, now);
+      this.playNote(this.seGain, 1180, 'triangle', 0.055, 0.08, now + 0.012);
+    } else if (kind === 'explode') {
+      this.playNote(this.seGain, 95, 'sawtooth', 0.11, 0.16, now);
+      this.playNote(this.seGain, 58, 'square', 0.12, 0.14, now + 0.01);
+    } else if (kind === 'crit') {
+      this.playNote(this.seGain, 987.77, 'triangle', 0.075, 0.15, now);
+      this.playNote(this.seGain, 1480.0, 'sine', 0.09, 0.12, now + 0.018);
+    } else {
+      this.playNote(this.seGain, 260, 'triangle', 0.042, 0.1, now);
+      this.playNote(this.seGain, 180, 'sine', 0.045, 0.08, now + 0.01);
+    }
+  }
+
+  startChestFanfare(tier: 1 | 3 | 5): void {
+    this.stopChestFanfare();
+    if (typeof window === 'undefined' || !this.ctx || !this.seGain || this.muted) return;
+    this.bgmDucking = true;
+    this.applyVolumes();
+    this.chestFanfareStep = 0;
+
+    // ヴァンサバ参考の段階的ビルドアップ＆祝祭ファンファーレ（和太鼓＋三味線/箏＋祝祭シンセ）
+    const totalSteps = tier === 5 ? 46 : tier === 3 ? 32 : 20;
+    const stepMs = tier === 5 ? 115 : tier === 3 ? 112 : 105;
+
+    const tick = () => {
+      if (!this.ctx || !this.seGain || this.muted || this.ctx.state !== 'running') {
+        this.stopChestFanfare();
+        return;
+      }
+      const s = this.chestFanfareStep;
+      this.chestFanfareStep += 1;
+      const now = this.ctx.currentTime;
+
+      const buildEnd = tier === 5 ? 20 : tier === 3 ? 14 : 8;
+      if (s < buildEnd) {
+        // 焦らしクレッシェンド：太鼓ロール＋上昇三味線アルペジオ
+        const p = s / buildEnd;
+        const scale = [293.66, 329.63, 392.0, 440.0, 493.88, 587.33, 659.25, 783.99, 880.0, 987.77, 1174.66];
+        const note = scale[Math.min(scale.length - 1, Math.floor(p * scale.length) + (s % 2))];
+        this.playTaikoBeat(this.seGain, now, 0.16 + p * 0.18);
+        this.playNote(this.seGain, note, 'triangle', 0.09, 0.11 + p * 0.08, now);
+        if (tier === 5 && s === Math.floor(buildEnd * 0.55)) {
+          this.playHoragai(this.seGain, now, 0.55);
+        }
+      } else if (s === buildEnd) {
+        // 解禁クライマックス一閃！
+        this.playTaikoBeat(this.seGain, now, 0.44);
+        if (tier >= 3) this.playHoragai(this.seGain, now + 0.02, 0.52);
+        const chord = tier === 5 ? [587.33, 739.99, 880.0, 1174.66, 1479.98] : [587.33, 783.99, 880.0, 1174.66];
+        chord.forEach((f, idx) => {
+          this.playNote(this.seGain!, f, 'sawtooth', 0.34, 0.14, now + idx * 0.025);
+        });
+      } else if (s < totalSteps) {
+        // 祝祭サビ＋小判ジャラジャラシャワー
+        const melody =
+          tier === 5
+            ? [1174.66, 1318.51, 1479.98, 1760.0, 1479.98, 1567.98, 1760.0, 2349.32]
+            : [880.0, 987.77, 1174.66, 1318.51, 1174.66, 1479.98, 1567.98, 1760.0];
+        const mIdx = (s - buildEnd - 1) % melody.length;
+        const mf = melody[mIdx];
+        this.playNote(this.seGain, mf, 'triangle', 0.18, 0.16, now);
+        this.playNote(this.seGain, mf * 0.5, 'sine', 0.14, 0.12, now);
+        if (s % 2 === 0) {
+          this.playNote(this.seGain, 1567.98 + (s % 3) * 140, 'sine', 0.08, 0.08, now + 0.03);
+        }
+        if (s % 4 === 0) {
+          this.playTaikoBeat(this.seGain, now, 0.24);
+        }
+      } else {
+        this.stopChestFanfare();
+      }
+    };
+
+    tick();
+    this.chestFanfareTimer = window.setInterval(tick, stepMs);
+  }
+
+  stopChestFanfare(): void {
+    if (this.chestFanfareTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.chestFanfareTimer);
+      this.chestFanfareTimer = null;
+    }
+    if (this.bgmDucking) {
+      this.bgmDucking = false;
+      this.applyVolumes();
+    }
   }
 
   playAwakening(): void {

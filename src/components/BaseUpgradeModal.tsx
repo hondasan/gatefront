@@ -6,6 +6,7 @@ import {
   getBaseUpgradeCost,
 } from '../game/data/baseUpgrades';
 import { SENGOKU_WEAPONS } from '../game/data/sengokuWeapons';
+import { RELIC_MAP } from '../game/data/relics';
 import { gameEngine } from '../game/engine/GameEngine';
 import { gameStore, useGameStore } from '../store/useGameStore';
 import { KobanIcon, SengokuWeaponIcon } from './EquipmentIcons';
@@ -107,7 +108,7 @@ export function BaseUpgradeModal() {
             }`}
           >
             <Swords className="h-4 w-4 text-amber-300" />
-            <span>武器蔵・初期装備（10種）</span>
+            <span>武器蔵・初期装備（16種）</span>
           </button>
         </div>
 
@@ -228,7 +229,10 @@ export function BaseUpgradeModal() {
                         {w.description}
                       </p>
                       <div className="mt-0.5 text-[10px] font-bold text-amber-300">
-                        奥義：{w.awakeningName}
+                        超奥義：{w.awakeningName}（鍵：{RELIC_MAP[w.evolutionRelicId]?.name ?? '秘宝'}）
+                      </div>
+                      <div className="text-[9px] text-emerald-300/90">
+                        {unlocked ? '解放済：初期装備選択＋永続威力+15%' : '解放で初期装備選択＆永続威力+15%（宝箱では未開放でも出現）'}
                       </div>
                     </div>
 
